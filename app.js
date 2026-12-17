@@ -1,0 +1,1322 @@
+(function () {
+    'use strict';
+    const D = TarTekDomain, S = TarTekStorage, app = document.querySelector('#app'), modal = document.querySelector('#modal');
+    const showComponents = new URLSearchParams(location.search).get('vy') === 'komponenter';
+    let state = showComponents ? TarTekSeed() : S.read() || TarTekSeed(), view = 'overview', role = 'admin', employee = '', jobId = '', query = '', filter = 'all', assigneeFilter = 'all', split = false, planDate = D.day(), chat = [], chatSuggestion = null, modalHandler = null, toastTimer, photoURLs = [];
+    if (!Array.isArray(state.workspaces) || !state.workspaces.some(w => w.id === state.active) || !state.workspaces.every(w => Array.isArray(w.members) && w.members.some(m => m.role === 'admin') && Array.isArray(w.jobs) && Array.isArray(w.modules) && Array.isArray(w.reminders) && Array.isArray(w.resources) && w.settings)) {
+        S.useMemory('Tidigare data har en okänd struktur. De har inte skrivits över. Du använder en tillfällig demo.');
+        state = TarTekSeed();
+    }
+    const A = globalThis.TarTekAssistant, w = () => state.workspaces.find(w => w.id === state.active), actor = () => role === 'admin' ? { id: leadId(), role: 'admin' } : { id: employee, role: 'employee' }, getJob = id => D.scopedJob(w(), id), getTask = (j, id) => D.scopedTask(j, id), esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), attr = esc;
+    const money = x => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 }).format(Number(x) || 0) + ' kr', name = id => D.member(w(), id)?.name || 'Ej tilldelad', fmt = d => { if (!d)
+        return '–'; const days = Math.round((new Date(d + 'T12:00:00') - new Date(D.day() + 'T12:00:00')) / 86400000); return days === 0 ? 'Idag' : days === 1 ? 'Imorgon' : days === -1 ? 'Igår' : new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }); }, longDate = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' }), daysAgo = d => Math.max(0, Math.round((new Date(D.day() + 'T12:00:00') - new Date(d + 'T12:00:00')) / 86400000));
+    const paths = { stop: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>', logo: '<path d="M4 5h16M12 5v14M4 5l4 4m12-4-4 4"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/>', home: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>', car: '<path d="m5 7 2-4h10l2 4m-14 0-2 5v5h18v-5l-2-5H5ZM5 17v3m14-3v3M7 12h2m6 0h2"/>', carFront: '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5 8 6.7 4h10.6L19 8l2 3v7h-3v-2H6v2H3v-7l2-3Zm2 0h10l-1-2H8L7 8Zm-1 4a1.2 1.2 0 1 0 2.4 0A1.2 1.2 0 0 0 6 12Zm9.6 0a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 0 0-2.4 0Z"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 15h2m4 0h2"/>', users: '<circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 4v3"/>', spark: '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8L12 2Zm7 1v4m-2-2h4"/>', settings: '<circle cx="12" cy="12" r="3"/><path d="m10 3 4 0 .7 3 2 .9 2.7-1.6 2 3.5-2.2 2 .1 2.4 2.2 2-2 3.5-2.8-1.6-2 .9-.7 3H10l-.7-3-2-.9-2.8 1.6-2-3.5 2.2-2v-2.4l-2.2-2 2-3.5 2.8 1.6 2-.9.7-3Z"/>', plus: '<path d="M12 5v14M5 12h14"/>', arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>', chev: '<path d="m9 18 6-6-6-6"/>', back: '<path d="m15 18-6-6 6-6"/>', check: '<path d="m5 12 4 4L19 6"/>', checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', warning: '<path d="M10.3 4.5a2 2 0 0 1 3.4 0l8 13.5A2 2 0 0 1 20 21H4a2 2 0 0 1-1.7-3l8-13.5ZM12 9v4m0 4h.01"/>', shield: '<path d="M12 3 4 6v6c0 5 4 8 8 10 4-2 8-5 8-10V6l-8-3Z"/><path d="m8 12 3 3 5-6"/>', invoice: '<path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3Zm4 5h6m-6 4h6m-6 4h3"/>', search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>', box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7 5l9 4"/>', lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>', phone: '<path d="m4 3 4-1 3 5-3 3a14 14 0 0 0 6 6l3-3 5 3-1 4c-9 3-20-8-17-17Z"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>', photo: '<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="12" cy="12" r="4"/><path d="M8 5l1-2h6l1 2"/>', note: '<path d="M4 4h16v13l-4 4H4V4Zm12 17v-4h4M8 8h8m-8 4h8"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>', edit: '<path d="m5 16 11-11 3 3L8 19l-4 1 1-4Zm9-9 3 3"/>', play: '<path d="m8 5 12 7-12 7V5Z"/>', pause: '<path d="M9 5v14m6-14v14"/>', layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/>', download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>', upload: '<path d="M12 17V5m-5 5 5-5 5 5M4 16v5h16v-5"/>', trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/>', refresh: '<path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5m-4 4a8 8 0 0 0 14 5l3-3m0 5v-5h-5"/>', bell: '<path d="M4 18h16l-2-4V9a6 6 0 0 0-12 0v5l-2 4Zm6 3h4"/>', flag: '<path d="M5 21V4h14l-2 4 2 4H5"/>', copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/>', tool: '<path d="M14 7a5 5 0 0 0-6-5l3 3-2 3-3 1-3-3a5 5 0 0 0 5 6l8 8a2 2 0 0 0 3-3l-8-8"/>', key: '<circle cx="8" cy="15" r="5"/><path d="m12 11 8-8m-3 3 3 3m-6 0 3 3"/>', dot: '<circle cx="12" cy="12" r="3"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', house: '<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4v-9Z"/>', dots: '<circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/>' };
+    const ic = (k, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[k] || paths.dot}</svg>`;
+    const btn = (label, act, opts = {}) => `<button type="button" class="btn ${opts.class || ''}" data-act="${attr(act)}" ${opts.id ? `data-id="${attr(opts.id)}"` : ''} ${opts.tid ? `data-tid="${attr(opts.tid)}"` : ''} ${opts.extra ? `data-extra="${attr(opts.extra)}"` : ''} ${opts.disabled ? 'disabled' : ''} ${opts.title ? `title="${attr(opts.title)}"` : ''}>${opts.icon ? ic(opts.icon) : ''}${esc(label)}</button>`;
+    const badge = (label, cls = '') => `<span class="badge dot ${cls}">${esc(label)}</span>`;
+    const activeTasks = j => j.tasks.filter(t => !D.finished(t));
+    function statusBadge(status, details = false) {
+        if (!status)
+            return '';
+        const pill = `<span class="status-pill status-${status.code}" data-status="${status.code}">${ic(status.icon, 'sm')} ${esc(status.label)}</span>`;
+        if (!details || !status.reason && !status.waiting)
+            return pill;
+        return `<span class="status-with-detail">${pill}${status.reason ? `<span>${esc(status.reason)}</span>` : ''}${status.waiting ? `<span>${esc(status.waiting)}</span>` : ''}</span>`;
+    }
+    const jobStatus = j => D.displayStatus(w(), j);
+    const colorName = j => D.CAR_COLORS[D.carColor(j.carColor)]?.[0] || '';
+    function carSwatch(color) {
+        const [label, hex] = D.CAR_COLORS[D.carColor(color)] || ['Färg ej angiven', ''];
+        return `<span class="car-swatch${hex ? '' : ' color-unknown'}" data-color="${attr(D.carColor(color))}" style="--car-color:${hex || 'transparent'}" title="${attr(label)}" aria-hidden="true">${ic('carFront')}</span>`;
+    }
+    function vehicle(j, size = '') {
+        const model = esc(j.car), registration = esc(j.reg);
+        const details = ['heading', 'card'].includes(size) && colorName(j) ? registration + ', ' + esc(colorName(j).toLowerCase()) : registration;
+        const container = size === 'heading' ? 'div' : 'span';
+        const name = size === 'heading' ? `<h1 class="vehicle-model">${model}</h1>` : `<strong class="vehicle-model">${model}</strong>`;
+        return `<${container} class="vehicle${size ? ' vehicle-large' : ''}${size === 'hero' ? ' vehicle-hero' : ''}">${carSwatch(j.carColor)}<${container} class="vehicle-id">${name}<span class="vehicle-reg">${details}</span></${container}></${container}>`;
+    }
+    function colorPicker(value = '', labelledBy = '') {
+        const selected = D.carColor(value);
+        const choices = [...Object.entries(D.CAR_COLORS), ['', ['Ingen färg']]];
+        const label = labelledBy ? '' : '<legend>Bilens färg (valfritt)</legend>';
+        return `<fieldset class="color-picker"${labelledBy ? ` aria-labelledby="${attr(labelledBy)}"` : ''}>${label}<div class="color-options">${choices.map(([id, [label]]) => `<label class="color-option"><input type="radio" name="carColor" value="${id}" ${id === selected ? 'checked' : ''}><span>${carSwatch(id)}${label}</span></label>`).join('')}</div></fieldset>`;
+    }
+    const areaName = x => D.MODULES[x]?.name || 'Allmänt';
+    function toast(msg, error = false) { const el = document.querySelector('#toast'); el.textContent = msg; el.className = 'show' + (error ? ' error' : ''); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.className = '', 4800); }
+    function commit(fn) { const clone = structuredClone(state), cw = clone.workspaces.find(x => x.id === clone.active); const result = fn(cw, actor(), clone); S.save(clone); state = clone; return result; }
+    function mutate(fn, msg = 'Sparat') { try {
+        const r = commit(fn);
+        render();
+        if (msg)
+            toast(msg);
+        return r;
+    }
+    catch (e) {
+        toast(e.message, true);
+        return undefined;
+    } }
+    function setView(v) { view = v; jobId = ''; render(); window.scrollTo(0, 0); }
+    /* In the demo you switch between leads too. The one chosen must still be a lead in this workspace, or it falls back to the owner. */
+    let lead = '';
+    const leadId = () => { const m = D.member(w(), lead); return m?.role === 'admin' ? m.id : D.owner(w()).id; };
+    function openJob(id) { getJob(id); jobId = id; view = 'job'; render(); window.scrollTo(0, 0); }
+    function changeWorkspace(id) { if (id === state.active)
+        return; if (!state.workspaces.some(x => x.id === id))
+        return; const old = state.active; state.active = id; try {
+        S.save(state);
+    }
+    catch (e) {
+        state.active = old;
+        toast('Kunde inte spara arbetsplats.', true);
+        return;
+    } role = 'admin'; lead = ''; employee = ''; query = ''; filter = 'all'; assigneeFilter = 'all'; chat = []; chatSuggestion = null; planDate = D.day(); setView('overview'); }
+    function changeRole(value) { const m = D.member(w(), value); if (value === 'admin' || m?.role === 'admin') {
+        role = 'admin';
+        lead = m?.id || '';
+        employee = '';
+        setView('overview');
+    }
+    else if (w().members.some(m => m.id === value && m.role === 'employee')) {
+        role = 'employee';
+        employee = value;
+        setView('mine');
+    } }
+    function workspaceSelect() { return `<select class="workspace-select" data-change="workspace" aria-label="Välj arbetsplats">${state.workspaces.map(x => `<option value="${attr(x.id)}" ${x.id === state.active ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`; }
+    function roleSelect() { return `<select class="role-select" data-change="role" aria-label="Välj demoroll">${D.leads(w()).map(m => `<option value="${m.id === D.owner(w()).id ? 'admin' : attr(m.id)}" ${role === 'admin' && leadId() === m.id ? 'selected' : ''}>${esc(m.name)} · arbetsledare</option>`).join('')}${w().members.filter(m => m.role === 'employee' && !m.noApp).map(m => `<option value="${attr(m.id)}" ${role === 'employee' && employee === m.id ? 'selected' : ''}>${esc(m.name)} · medarbetare</option>`).join('')}</select>`; }
+    const navItems = () => role === 'admin' ? [['overview', 'Idag', 'house'], ['jobs', 'Jobb', 'car'], ['plan', 'Planering', 'calendar'], ['more', 'Mer', 'menu']] : [['mine', 'Mina jobb', 'tool'], ['more', 'Mer', 'menu']];
+    const navActive = v => view === v || (v === 'jobs' && view === 'job' && role === 'admin') || (v === 'mine' && view === 'job') || (v === 'more' && ['assistant', 'settings'].includes(view));
+    function nav(mobile = false) { return `<nav class="${mobile ? 'bottom-nav' : 'nav'}" aria-label="Huvudmeny">${navItems().map(([v, n, i]) => `<button type="button" data-act="nav" data-extra="${v}" class="${navActive(v) ? 'active' : ''}" ${navActive(v) ? 'aria-current="page"' : ''}>${ic(i)}<span>${n}</span></button>`).join('')}</nav>`; }
+    /* For a lead the logo is the way to the assistant: tap to open it, hold to talk. A rainbow ring turns twice when the app opens and when something new has happened. */
+    let spinAt = -1e9;
+    const SPIN_MS = 2400;
+    function spin() { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) spinAt = performance.now(); }
+    /* compact: the mark alone, for the job view's top bar on a phone. */
+    const brand = (compact = false) => { const mark = `<span class="brand-mark">${ic('logo')}</span>`, label = compact ? '' : '<span class="brand-name">tartek.</span>'; if (role !== 'admin' || showComponents)
+        return `${mark}${label}`; const t = performance.now() - spinAt, spinning = t < SPIN_MS;
+        return `<button type="button" class="brand-btn${compact ? ' brand-compact' : ''}" data-act="assistant-open" aria-label="Din assistent. Håll in för att prata." title="Tryck för assistenten, håll in för att prata"><span class="brand-ring${spinning ? ' spin' : ''}"${spinning ? ` style="--spin-delay:-${Math.round(t)}ms"` : ''}>${mark}</span>${label}</button>`; };
+    /* "Something new" is a new item on the assistant's list or a new unread notice, for the lead who is looking. */
+    const seenNews = new Map();
+    function checkNews() { if (role !== 'admin' || showComponents) return; const me = actor().id, cw = w();
+        const now = new Set([...D.actions(cw).map(a => `${a.type}|${a.jobId}|${a.tid || ''}|${a.text}`), ...D.noticesFor(cw, me).filter(n => !n.read).map(n => n.id)]);
+        const before = seenNews.get(me);
+        if (!before || [...now].some(k => !before.has(k))) spin();
+        seenNews.set(me, now); }
+    function render() {
+        for (const url of photoURLs)
+            URL.revokeObjectURL(url);
+        photoURLs = [];
+        checkNews();
+        const currentName = role === 'admin' ? name(leadId()) : name(employee);
+        const title = ({ overview: 'Idag', jobs: 'Jobb', job: 'Jobb', plan: 'Planering', mine: 'Mina jobb', more: 'Mer', assistant: 'Assistent', settings: 'Inställningar' })[view];
+        if (role === 'employee' && !['mine', 'job', 'more'].includes(view))
+            view = 'mine';
+        const main = ({ overview: todayView, jobs: jobsView, job: jobView, plan: planView, mine: () => employeeView(employee), more: moreView, assistant: assistantView, settings: settingsView })[view]();
+        const splitPerson = w().members.find(m => m.role === 'employee' && !m.noApp && m.id === previewEmployee)?.id || w().members.find(m => m.role === 'employee' && !m.noApp)?.id;
+        app.innerHTML = `<div class="shell view-${view}"><aside class="sidebar"><div class="brand">${brand()}</div>${nav()}<div class="side-bottom"><div class="side-note">${esc(w().name)}<br>${esc(currentName)}</div></div></aside><main class="main"><div class="mobile-top"><div class="mobile-line"><div class="mobile-brand">${brand()}</div><div class="mobile-actions">${role === 'admin' && ['overview', 'jobs'].includes(view) ? btn('Nytt jobb', 'new-job', { class: 'primary', icon: 'plus' }) : role === 'admin' && view === 'plan' ? btn('Planera moment', 'plan-pick', { class: 'primary', icon: 'plus' }) : `<span class="mobile-person">${esc(currentName)}</span>`}${bell()}</div></div></div><div class="top-bell">${bell()}</div><div class="content">${S.issue ? `<div class="notice" role="status">${ic('warning', 'sm')} ${esc(S.issue)}</div>` : ''}${split && role === 'admin' && splitPerson && !['settings', 'more'].includes(view) ? `<div class="split-shell"><div>${main}</div><aside class="employee-preview"><div class="preview-heading"><span class="eyebrow">Mobilvy · samma data</span>${ic('layout')}</div><select class="preview-person" data-change="preview" aria-label="Medarbetare i delad vy">${w().members.filter(m => m.role === 'employee' && !m.noApp).map(m => `<option value="${attr(m.id)}" ${m.id === splitPerson ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>${employeeView(splitPerson, true)}</aside></div>` : main}</div></main>${nav(true)}</div>`;
+        hydratePhotos();
+        if (view === 'plan')
+            planAfterRender();
+        setTimeout(noticeCheck);
+    }
+    /* Notices: a bell at the top right with a red dot while something is unread. */
+    function bell() {
+        const n = showComponents ? 0 : D.unread(w(), actor().id);
+        return `<button type="button" class="bell" data-act="notices" aria-label="${n ? `Notiser, ${n} olästa` : 'Notiser'}">${ic('bell')}${n ? '<span class="bell-dot" aria-hidden="true"></span>' : ''}</button>`;
+    }
+    const noticeTime = iso => { const d = new Date(iso), ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; return (ds === D.day() ? '' : fmt(ds) + ' ') + d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }); };
+    function noticeState(n) {
+        if (n.kind === 'order')
+            return D.orderOpen(w(), n) ? 'Väntar på ditt OK' : n.answer?.type === 'ok' ? 'Du har bekräftat' : n.answer?.type === 'message' ? 'Du har svarat' : 'Inte längre aktuell';
+        if (n.kind === 'reply')
+            return D.replyOpen(w(), n) ? 'Väntar på dig' : 'Hanterat';
+        return '';
+    }
+    function noticesDialog() {
+        const list = D.noticesFor(w(), actor().id), unread = list.some(n => !n.read);
+        const rows = list.map(n => { const j = w().jobs.find(x => x.id === n.jobId), state = noticeState(n);
+            return `<button type="button" class="inbox-row${n.read ? '' : ' unread'}" data-act="notice-open" data-id="${attr(n.id)}"><span class="inbox-dot" aria-hidden="true"></span><span class="inbox-main"><strong>${esc(n.title)}</strong><span class="inbox-text">${esc(n.lines.join(' '))}</span><span class="inbox-meta">${[state, noticeTime(n.at), j ? j.car + ' ' + j.reg : ''].filter(Boolean).map(esc).join(' · ')}</span></span>${n.read ? '' : '<span class="sr-only">Oläst</span>'}</button>`; }).join('');
+        showModal('Notiser', list.length ? `<div class="inbox">${rows}</div>` : '<p class="empty">Inga notiser ännu.</p>', null, '', { foot: `<div class="dialog-foot">${unread ? btn('Markera alla som lästa', 'notices-read', { class: 'ghost' }) : ''}${btn('Stäng', 'close-modal', { class: 'primary' })}</div>` });
+    }
+    /* The job order fills the screen of the person who does the work, and goes away only with OK or a message. */
+    function orderDialog(n) {
+        const j = w().jobs.find(x => x.id === n.jobId), t = j?.tasks.find(x => x.id === n.taskId), lead = name(n.from);
+        const body = `<div class="order-card">${j ? `<div class="order-car">${vehicle(j, 'card')}</div>` : ''}<ul class="order-lines">${n.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>${t ? `<p class="order-plan">${ic('calendar', 'sm')}<span>Planerat ${esc(D.planOf(w(), t))}</span></p>` : ''}</div><input type="hidden" name="mode" value="ok"><div class="order-write" hidden>${field(`Meddelande till ${lead}`, textArea('message', '', 'maxlength="200" rows="3"'), true, 'Högst 200 tecken.')}</div>`;
+        const foot = `<div class="dialog-foot order-foot"><button type="button" class="btn order-write-btn" data-act="order-write">Skicka meddelande till ${esc(lead)}</button><button type="submit" class="btn primary order-ok">OK, uppfattat</button></div>`;
+        showModal(n.title, body, fd => { const message = fd.get('mode') === 'message'; formCommit((cw, a) => D.answerOrder(cw, a, n.id, message ? { type: 'message', text: formValue(fd, 'message') } : { type: 'ok' }), message ? `Meddelandet är skickat till ${lead}.` : `${lead} ser att du har tagit emot ordern.`); }, 'OK', { locked: true, message: true, foot, head: `<span class="order-from">Order från ${esc(lead)}</span>${esc(n.title)}` });
+    }
+    /* A message from a worker opens for the lead, who can move the task to someone else or keep it. */
+    function replyDialog(n) {
+        const j = w().jobs.find(x => x.id === n.jobId), t = j?.tasks.find(x => x.id === n.taskId), who = name(n.from);
+        const body = `<div class="order-card">${j ? `<div class="order-car">${vehicle(j, 'card')}</div>` : ''}<blockquote class="reply-quote">”${esc(n.lines[0])}”</blockquote>${t ? `<p class="order-plan">${ic('calendar', 'sm')}<span>${esc(t.name)} · ${esc(who)} · planerat ${esc(D.planOf(w(), t))}</span></p>` : ''}</div>`;
+        const foot = `<div class="dialog-foot reply-foot">${btn('Senare', 'close-modal', { class: 'ghost' })}${btn(`Behåll ${who}`, 'reply-keep', { id: n.id })}${t ? btn('Byt medarbetare', 'reply-move', { id: n.id, class: 'primary' }) : btn('Öppna jobbet', 'reply-job', { id: n.id, class: 'primary' })}</div>`;
+        showModal(`Meddelande från ${who}`, body, null, '', { foot, message: true });
+    }
+    const popped = new Set();
+    function noticeCheck() {
+        if (modal.open || showComponents)
+            return;
+        if (role === 'employee') {
+            const n = D.pendingOrders(w(), employee)[0];
+            if (n)
+                orderDialog(n);
+            return;
+        }
+        const n = D.pendingReplies(w()).find(x => x.to === actor().id && !popped.has(x.id));
+        if (n) {
+            popped.add(n.id);
+            replyDialog(n);
+        }
+    }
+    let previewEmployee = '';
+    async function hydratePhotos() { const wid = w().id; for (const img of app.querySelectorAll('img[data-photo]')) {
+        try {
+            const blob = await S.get(wid, img.dataset.photo);
+            if (blob && img.isConnected && w().id === wid) {
+                const url = URL.createObjectURL(blob);
+                photoURLs.push(url);
+                img.src = url;
+            }
+            else if (img.isConnected)
+                img.alt = 'Bilden saknas lokalt';
+        }
+        catch {
+            img.alt = 'Bilden kan inte läsas';
+        }
+    } }
+    /* V3 Idag (bild 1 och 3): what the signed-in person must do now, one row per car. */
+    const smallScreen = () => typeof matchMedia === 'function' && matchMedia('(max-width: 820px)').matches;
+    const folds = {};
+    const foldOpen = key => !!folds[key];
+    const weekday = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'long' });
+    const shortDate = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }).replace('.', '');
+    const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
+    function since(d) { const n = daysAgo(d); return n === 1 ? 'sedan igår' : n < 7 ? `sedan i ${weekday(d)}s` : `sedan ${shortDate(d)}`; }
+    function startWhen(row) {
+        const x = row.main, j = row.jobId && w().jobs.find(j => j.id === row.jobId);
+        if (row.bucket === 1)
+            return j.due < D.day() ? 'Skulle lämnats ut ' + since(j.due).replace('sedan ', '') : 'Ska lämnas ut idag';
+        if (x.date < D.day())
+            return 'Försenad ' + since(x.date);
+        return row.bucket === 3 ? 'Idag' : row.bucket === 4 ? 'Imorgon' : capital(weekday(x.date)) + ' ' + shortDate(x.date);
+    }
+    function datePill(row) {
+        const x = row.main;
+        if (x.date < D.day())
+            return `<span class="date-pill late" title="Försenad ${attr(since(x.date))}">${esc(shortDate(x.date))}</span>`;
+        if (row.bucket === 1)
+            return '<span class="date-pill">Lämnas ut idag</span>';
+        return row.bucket === 5 ? `<span class="date-pill">${esc(shortDate(x.date))}</span>` : '';
+    }
+    const doLabel = { answer: 'Registrera svar', stopped: 'Registrera svar', part: 'Delen har kommit', supplement: 'Bedöm skadan', invoice: 'Markera fakturerad', price: 'Se över priset', qc: 'Gör kontrollen', deliver: 'Lämna ut', draft: 'Lägg till moment', problem: 'Problemet är löst', reminder: 'Hantera påminnelse' };
+    const doIcon = { part: 'check', deliver: 'key', qc: 'check', invoice: 'check', problem: 'check' };
+    function doButton(x, cls) { return x.type === 'reminder' ? btn(doLabel.reminder, 'reminder-action', { id: x.reminderId, class: cls }) : btn(doLabel[x.type] || 'Öppna jobbet', 'next-action', { id: x.jobId, tid: x.tid, extra: x.type, class: cls, icon: doIcon[x.type] }); }
+    function startHere(row) {
+        if (!row)
+            return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span></div><h2 id="start-title">Inget väntar på dig just nu</h2><p class="why">Verkstaden har det den behöver.</p></section>`;
+        const x = row.main, j = row.jobId && getJob(row.jobId);
+        const second = j ? row.bucket === 1 ? btn('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }) : btn('Öppna jobbet', 'open-job', { id: j.id }) : '';
+        return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span><span class="start-when">${esc(startWhen(row))}</span></div>${j ? `<button type="button" class="start-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'hero')}</button>` : ''}<h2 id="start-title">${esc(x.text)}</h2><p class="why">${esc(x.detail)}</p>${row.rest.map(r => `<p class="why">Dessutom: ${esc(r.text)}.</p>`).join('')}<div class="btn-row">${doButton(x, 'accent')}${second}</div></section>`;
+    }
+    function todayRow(row) {
+        const x = row.main, j = row.jobId && getJob(row.jobId);
+        const act = j ? `data-act="open-job" data-id="${attr(j.id)}"` : `data-act="reminder-action" data-id="${attr(x.reminderId)}"`;
+        return `<button type="button" class="today-row" ${act}><span class="row-car">${j ? vehicle(j) : `<strong class="vehicle-model">Påminnelse</strong>`}</span>${datePill(row)}<span class="row-text"><strong class="todo">${esc(x.text)}</strong><span class="why">${esc(x.detail.replace(/\.$/, ''))}</span>${row.rest.map(r => `<span class="why">Dessutom: ${esc(r.text)}</span>`).join('')}</span></button>`;
+    }
+    const groupTitle = (title, count, cls = '') => `<h2 class="${cls}">${esc(title)} <span class="count">${count}</span></h2>`;
+    function foldCard(key, title, count, summary, body, forceOpen = false) { return `<details class="fold" data-fold="${key}" ${forceOpen || foldOpen(key) ? 'open' : ''}><summary><span class="fold-text">${groupTitle(title, count)}<span class="why">${esc(summary)}</span></span>${ic('chev', 'fold-icon')}</summary>${body}</details>`; }
+    const listText = parts => parts.length < 2 ? parts.join('') : parts.slice(0, -1).join(', ') + ' och ' + parts.at(-1);
+    function todayView() {
+        const me = actor().id, rows = D.todayList(w(), me), first = rows[0], rest = rows.slice(1), cars = rows.filter(r => r.jobId).length, mobile = smallScreen();
+        const groups = Object.entries(D.BUCKETS).map(([b, title]) => [Number(b), title, rest.filter(r => r.bucket === Number(b))]).filter(([, , list]) => list.length);
+        const list = groups.map(([b, title, list]) => {
+            const body = `<div class="panel today-list">${list.map(todayRow).join('')}</div>`;
+            if (mobile && b >= 4)
+                return foldCard(b === 4 ? 'tomorrow' : 'later', title, list.length, listText(list.map(r => r.jobId ? getJob(r.jobId).car : r.main.text)), body);
+            return `<section class="today-group">${groupTitle(title, list.length, b <= 2 ? 'late' : '')}${body}</section>`;
+        }).join('');
+        const out = D.deliveriesToday(w()), crew = D.workshopNow(w(), me);
+        const outPanel = mobile ? '' : `<section class="side-section">${groupTitle('Lämnas ut idag', out.length)}<div class="panel today-list">${out.length ? out.map(j => `<button type="button" class="side-row" data-act="open-job" data-id="${attr(j.id)}"><span class="line-main">${vehicle(j)}</span>${statusBadge(jobStatus(j))}</button>`).join('') : '<p class="empty">Inga bilar ska lämnas ut idag.</p>'}</div></section>`;
+        const crewBody = `<div class="panel today-list">${crew.length ? crew.map(c => `<button type="button" class="side-row" data-act="open-job" data-id="${attr(c.job.id)}"><span class="line-main"><strong class="person">${esc(c.member.name)}</strong><span class="why">${esc(c.line)}</span></span>${statusBadge(c.status)}</button>`).join('') : '<p class="empty">Ingen arbetar på ett moment just nu.</p>'}</div>`;
+        const crewSummary = crew[0] ? (crew[0].status.code === 'running' ? `${crew[0].member.name} ${crew[0].line.charAt(0).toLowerCase() + crew[0].line.slice(1)}` : `${crew[0].member.name}: ${crew[0].line}`) : 'Inget pågår';
+        const crewPanel = mobile ? foldCard('now', 'Verkstaden nu', crew.length, crewSummary, crewBody) : `<section class="side-section">${groupTitle('Verkstaden nu', crew.length)}${crewBody}</section>`;
+        const lead = cars ? `${cars === 1 ? '1 bil behöver' : cars + ' bilar behöver'} dig` : 'Inget väntar på dig just nu';
+        return `<div class="page-head today-head"><div><h1>${esc(capital(longDate(D.day())))}</h1><p class="lead">${lead}</p></div>${btn('Nytt jobb', 'new-job', { class: 'primary head-new', icon: 'plus' })}</div><div class="today-grid"><div class="today-main">${startHere(first)}${list}${mobile ? crewPanel : ''}</div>${mobile ? '' : `<aside class="today-side" aria-label="Verkstaden idag">${outPanel}${crewPanel}</aside>`}</div>`;
+    }
+    function dueDialog(j) { showModal('Ändra utlämningsdag', `<p class="small muted" style="margin-bottom:12px">${esc(j.car)} · ${esc(j.reg)}. Den ursprungligt utlovade dagen sparas i historiken.</p>${fields([field('Ny utlämningsdag', input('due', j.due, 'date', `required min="${D.day()}"`)), field('Varför flyttas den?', textArea('reason', '', 'required maxlength="300"'), true)])}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x), 'Jobbet är avslutat.'); const due = formValue(fd, 'due'), reason = formValue(fd, 'reason'); D.ensure(due && due >= D.day() && reason, 'Ange en dag från och med idag och en orsak.'); const old = x.due; x.due = due; D.note(cw, x, a, `Utlämning flyttad ${old} → ${due}. ${reason}`); D.jobChanged(cw, a, x, `Lämnas ut ${D.relDay(due)} i stället för ${D.relDay(old)}. ${reason}`); }, 'Utlämningsdagen är ändrad. Övriga hinder gäller fortfarande.')); }
+    let beforeMore = null;
+    function moreView() {
+        const links = role === 'admin' ? [['nav', 'assistant', 'Assistent', 'spark', 'Fråga om läget eller skapa en påminnelse.'], ['new-reminder', '', 'Ny påminnelse', 'bell', 'Lägg till något du vill följa upp.'], ['nav', 'settings', 'Inställningar', 'settings', 'Företag, områden, medarbetare och säkerhetskopia.']] : [];
+        const splitButton = role === 'admin' && w().members.some(m => m.role === 'employee' && !m.noApp) ? `<div class="full split-toggle">${btn(split ? 'Stäng delad vy' : 'Visa delad vy', 'split', { icon: 'layout' })}</div>` : '';
+        return `<div class="page-head"><div><h1>Mer</h1></div></div>${links.length ? `<div class="panel today-list more-links">${links.map(([act, v, n, i, help]) => `<button type="button" class="side-row" data-act="${act}" data-extra="${v}">${ic(i)}<span class="line-main"><strong class="todo">${n}</strong><span class="why">${help}</span></span>${ic('chev')}</button>`).join('')}</div>` : ''}<section class="more-demo"><h2>Demo</h2><div class="panel panel-pad form-grid"><label class="field">Arbetsplats${workspaceSelect()}</label><label class="field">Visa som${roleSelect()}</label>${splitButton}<p class="why full">Fiktiv lokal demo. Ingen inloggning och ingen synk mellan enheter.</p></div></section>`;
+    }
+    /* V3 Jobb (bild 1): grouped by the same status as in every other view, one row per car. */
+    const JOB_GROUPS = ['stopped', 'waiting', 'ready', 'running', 'done'];
+    const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', j => !D.closed(j) && j.due <= D.day()], invoice: ['Fakturera', j => j.stage === 'delivered'] };
+    const isFinal = j => ['closed', 'invoiced'].includes(j.stage);
+    let personPicker = false;
+    function matchesSearch(j) {
+        const text = [j.reg, j.car, colorName(j), j.customer, j.description, j.case?.number, j.case?.company].join(' ').toLowerCase().replace(/\s/g, '');
+        if (query && !text.includes(query.toLowerCase().replace(/\s/g, '')))
+            return false;
+        return assigneeFilter === 'all' || j.ownerId === assigneeFilter || j.tasks.some(t => t.assignee === assigneeFilter);
+    }
+    function filteredJobs() { const quick = (QUICK[filter] || QUICK.all)[1]; return w().jobs.filter(j => quick(j) && matchesSearch(j)); }
+    const dayLabel = d => d === D.day() ? 'Idag' : d === D.day(1) ? 'Imorgon' : shortDate(d);
+    function dueLabel(j) {
+        const done = { delivered: 'Utlämnad', invoiced: 'Fakturerad', closed: 'Avslutad' }[j.stage];
+        if (done)
+            return `<span class="row-day">${done}</span>`;
+        if (j.due < D.day())
+            return `<span class="date-pill late" title="Skulle lämnats ut ${attr(shortDate(j.due))}">${esc(shortDate(j.due))}</span>`;
+        return `<span class="row-day">${esc(dayLabel(j.due))}</span>`;
+    }
+    function jobRow(j) {
+        const s = D.jobSummary(w(), j);
+        return `<button type="button" class="today-row job-row" data-act="open-job" data-id="${attr(j.id)}"><span class="row-car">${vehicle(j)}</span>${dueLabel(j)}<span class="row-text"><strong class="todo">${esc(s.line)}</strong>${s.extra ? `<span class="why">${esc(s.extra)}</span>` : ''}</span></button>`;
+    }
+    const statusOf = code => ({ code, ...D.DISPLAY_STATUS[code] });
+    const carNames = list => listText(list.slice(0, 3).map(j => j.car)) + (list.length > 3 ? ` och ${list.length - 3} till` : '');
+    function jobRows() {
+        const list = filteredJobs().sort((a, b) => String(a.due).localeCompare(String(b.due)) || a.reg.localeCompare(b.reg));
+        if (!list.length)
+            return '<div class="panel empty">Inga jobb matchar.</div>';
+        const by = code => list.filter(j => !isFinal(j) && D.displayStatus(w(), j)?.code === code);
+        const groups = JOB_GROUPS.map(code => [code, by(code)]).filter(([, rows]) => rows.length).map(([code, rows]) => `<section class="job-group" aria-label="${attr(statusOf(code).label)}, ${rows.length}"><h2 class="job-group-head">${statusBadge(statusOf(code))}<span class="count">${rows.length}</span></h2><div class="panel today-list">${rows.map(jobRow).join('')}</div></section>`).join('');
+        const fold = (key, title, rows) => rows.length ? foldCard(key, title, rows.length, carNames(rows), `<div class="today-list">${rows.map(jobRow).join('')}</div>`, !!query.trim()) : '';
+        return groups + fold('jobs-draft', 'Utkast', by('draft')) + fold('jobs-closed', 'Avslutade', list.filter(isFinal));
+    }
+    function jobsView() {
+        const all = w().jobs, person = assigneeFilter !== 'all', showPeople = personPicker || person;
+        const chips = Object.entries(QUICK).map(([key, [label, fn]]) => `<button type="button" class="chip${(QUICK[filter] ? filter : 'all') === key ? ' on' : ''}" data-act="job-filter" data-extra="${key}" aria-pressed="${(QUICK[filter] ? filter : 'all') === key}">${label} <span class="count">${all.filter(fn).length}</span></button>`).join('');
+        const people = showPeople ? `<div class="chip-row" role="group" aria-label="Visa jobb för en person">${[['all', 'Alla'], ...w().members.map(m => [m.id, m.name])].map(([id, n]) => `<button type="button" class="chip${assigneeFilter === id ? ' on' : ''}" data-act="person-filter" data-extra="${attr(id)}" aria-pressed="${assigneeFilter === id}">${esc(n)}</button>`).join('')}</div>` : '';
+        return `<div class="page-head jobs-head"><div><h1>Jobb</h1></div>${btn('Nytt jobb', 'new-job', { class: 'primary head-new', icon: 'plus' })}</div><div class="job-tools"><div class="search-row"><label class="search-wrap">${ic('search')}<input id="job-search" type="search" value="${attr(query)}" placeholder="Bil, regnummer eller kund" aria-label="Sök på bil, regnummer, färg eller kund"></label><button type="button" class="iconbtn person-toggle${person ? ' on' : ''}" data-act="person-picker" aria-expanded="${showPeople}" aria-label="Filtrera på person">${ic('users')}</button></div>${people}<div class="chip-row" role="group" aria-label="Snabbfilter">${chips}</div></div><div id="job-results" class="job-results">${jobRows()}</div>`;
+    }
+    /* V3 Jobbkort (bild 1): the car, where it is in the flow, the one thing in the way, the work, the rest behind a tap. */
+    const dayMonth = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'long' });
+    const weekdayShort = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
+    function dueLine(j) {
+        const who = j.customer || 'Kund ej angiven';
+        if (j.stage === 'closed')
+            return `${who}. Avslutad utan reparation.`;
+        if (D.closed(j))
+            return `${who}. Bilen lämnades ut ${dayMonth(j.delivered || D.day())}.`;
+        if (j.due < D.day())
+            return `${who}. Skulle lämnats ut ${weekdayShort(j.due)}.`;
+        return `${who}. Lämnas ut ${j.due === D.day() ? 'idag' : j.due === D.day(1) ? 'imorgon' : weekdayShort(j.due)}.`;
+    }
+    function flowBar(j) { const step = D.flowStep(j); return `<ol class="flow" aria-label="Var bilen är i flödet">${D.FLOW.map((n, i) => `<li class="${i <= step ? 'reached' : ''}${i === step ? ' now' : ''}"${i === step ? ' aria-current="step"' : ''}><span class="flow-bar" aria-hidden="true"></span>${n}</li>`).join('')}</ol>`; }
+    const menuItem = (label, act, opts = {}) => btn(label, act, { ...opts, class: 'menu-item' });
+    function menu(label, items) { const list = items.filter(Boolean); return list.length ? `<details class="more-menu"><summary aria-label="${attr(label)}">${ic('dots')}</summary><div class="menu-list">${list.join('')}</div></details>` : ''; }
+    function hinderBox(j) {
+        const cust = D.addressee(j.customer), company = j.case?.company || 'försäkringen';
+        const box = (tone, title, detail, first, second) => `<section class="hinder hinder-${tone}" aria-labelledby="hinder-title"><h2 id="hinder-title">${esc(title)}</h2><p>${esc(detail)}</p><div class="btn-row">${first}${second || ''}</div></section>`;
+        const callCustomer = btn('Ring ' + cust, 'contact', { id: j.id, extra: 'customer', icon: 'phone' });
+        if (j.stage === 'delivered')
+            return box('next', 'Skicka fakturan', `Bilen lämnades ut ${dayMonth(j.delivered || D.day())}.`, btn('Markera fakturerad', 'invoice', { id: j.id, class: 'primary', icon: 'check' }));
+        const h = D.jobHinder(w(), j);
+        if (!h) {
+            if (D.closed(j) || j.stage === 'draft' || !j.tasks.length || !j.tasks.every(D.finished))
+                return '';
+            const move = btn('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' });
+            return j.qc ? box('next', 'Lämna ut bilen', 'Allt är klart och kontrollerat.', btn('Lämna ut', 'deliver', { id: j.id, class: 'primary', icon: 'key' }), move) : box('next', 'Gör kvalitetskontroll', 'Allt arbete är klart.', btn('Gör kontrollen', 'qc', { id: j.id, class: 'primary', icon: 'check' }), move);
+        }
+        const x = h.item, primary = { id: j.id, class: 'primary' };
+        const buttons = {
+            answer: () => [btn('Registrera svar', 'answer', { ...primary, tid: x.tid, extra: x.type }), x.answerer === 'insurance' ? btn('Ring ' + company, 'contact', { id: j.id, extra: 'insurance', icon: 'phone' }) : callCustomer],
+            part: () => [btn('Delen har kommit', 'part-received', { ...primary, extra: x.partId, icon: 'check' }), btn('Flytta uppföljning', 'followup', { id: j.id, icon: 'calendar' })],
+            problem: () => [btn('Problemet är löst', 'clear-problem', { ...primary, tid: x.tid, icon: 'check' }), btn('Ändra omfattning', 'revise', { id: j.id, tid: x.tid, icon: 'edit' })],
+            supplement: () => [btn('Bedöm skadan', 'add-task', { ...primary, extra: j.supplements.find(s => s.status === 'new')?.id }), callCustomer],
+            price: () => [btn('Se över priset', 'price', primary), callCustomer],
+            draft: () => [btn('Lägg till moment', 'add-task', { ...primary, icon: 'plus' }), btn('Redigera', 'edit-job', { id: j.id, icon: 'edit' })],
+            wait: () => [btn('Planera om', 'assign', { ...primary, tid: x.tid, icon: 'calendar' }), btn('Visa planeringen', 'nav', { extra: 'plan' })],
+        };
+        if (x.type === 'stopped') {
+            const task = j.tasks.find(t => t.id === x.tid), insurer = task && D.waitInfo(w(), j, task)?.answerer === 'insurance';
+            return box(h.tone, h.title, h.detail, btn('Registrera svar', 'answer', { ...primary, tid: x.tid, extra: 'stopped' }), insurer ? btn('Ring ' + company, 'contact', { id: j.id, extra: 'insurance', icon: 'phone' }) : callCustomer);
+        }
+        const [first, second] = (buttons[x.type] || buttons.wait)();
+        return box(h.tone, h.title, h.detail, first, second);
+    }
+    function approvalsMini(t, showComplete = false) {
+        const required = D.necessary(t);
+        if (!showComplete && required.every(k => D.approved(t, k)))
+            return '';
+        const rows = required.map(k => {
+            const d = t.approvals[k], valid = D.approved(t, k), current = d?.version === t.version;
+            const refused = current && ['no', 'withdrawn'].includes(d.decision), pending = current && d.decision === 'pending';
+            const by = t.payer === 'insurance' && k !== 'order' ? 'Försäkringen' : 'Kunden';
+            const code = valid ? 'ready' : refused ? 'stopped' : 'waiting';
+            const answer = valid ? `${by} sa ja` : refused ? d.decision === 'withdrawn' ? `${by} tog tillbaka` : `${by} sa nej` : pending ? 'Inte än' : 'Saknas';
+            return `<div class="approval-line status-${code}"><span>${ic(valid ? 'check' : refused ? 'stop' : 'clock', 'sm')} ${D.LABEL[k]}</span><span>${esc(answer)}</span></div>`;
+        });
+        return `<div class="approval-mini">${rows.join('')}</div>`;
+    }
+    function momentCard(j, t, i, isAdmin) {
+        const info = D.waitInfo(w(), j, t), locked = D.closed(j) || D.finished(t), r = D.readiness(w(), j, t), ids = { id: j.id, tid: t.id };
+        const pill = info ? statusBadge({ ...info, label: info.code === 'waiting' ? info.pill : info.label }) : '';
+        const items = isAdmin && !locked ? [
+            r.ready && t.status !== 'running' ? menuItem(t.status === 'paused' ? 'Återuppta' : 'Starta', 'task-start', { ...ids, icon: 'play' }) : '',
+            t.status === 'running' ? menuItem('Klar', 'task-done', { ...ids, icon: 'check' }) : '',
+            menuItem('Planera', 'assign', { ...ids, icon: 'calendar' }),
+            menuItem('Registrera svar', 'answer', { ...ids, icon: 'shield' }),
+            t.problem ? menuItem('Problemet är löst', 'clear-problem', { ...ids, icon: 'check' }) : menuItem('Anmäl problem', 'task-problem', { ...ids, icon: 'flag' }),
+            menuItem('Ändra omfattning', 'revise', { ...ids, icon: 'edit' }),
+        ] : [];
+        const own = !isAdmin && !locked && t.assignee === employee;
+        const controls = own ? `<div class="moment-actions">${t.status === 'running' ? btn('Klar', 'task-done', { ...ids, class: 'primary', icon: 'check' }) : r.ready ? btn(t.status === 'paused' ? 'Återuppta' : 'Starta jobbet', 'task-start', { ...ids, class: 'accent', icon: 'play' }) : ''}${btn('Anmäl ett problem', 'task-problem', { ...ids, icon: 'flag' })}</div>` : '';
+        const reason = !locked && info?.code === 'stopped' ? `<p class="moment-reason">${esc([info.line + '.', t.problem && !info.answerer ? t.problem : ''].join(' ').trim())}</p>` : '';
+        return `<article class="moment" id="task-${attr(t.id)}"><div class="moment-head"><div class="moment-name"><h3>${i + 1}. ${esc(t.name)}</h3><p class="why">${esc(name(t.assignee))}, ${esc(D.relDay(t.date))} ${esc(t.time)}</p></div>${menu('Fler val för ' + t.name, items)}</div>${pill}${t.status !== 'cancelled' && !D.finished(t) ? approvalsMini(t) : ''}${reason}${controls}</article>`;
+    }
+    function detailList(rows) { return `<dl class="detail-list">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl>`; }
+    function infoRow(key, title, summary, body) { return `<details class="info-row" data-fold="${attr(key)}" ${foldOpen(key) ? 'open' : ''}><summary><span class="fold-text"><strong class="info-title">${esc(title)}</strong><span class="why">${esc(summary)}</span></span>${ic('chev', 'fold-icon')}</summary><div class="info-body">${body}</div></details>`; }
+    const rowActions = (...list) => `<div class="btn-row">${list.filter(Boolean).join('')}</div>`;
+    const amount = x => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 }).format(Number(x) || 0);
+    const PRICE_FORM = { approx: 'Ungefärligt pris', fixed: 'Fast pris', ceiling: 'Pristak', running: 'Löpande pris' };
+    const PART_STATUS = { received: 'har kommit', ordered: 'beställd', waiting: 'inte beställd' };
+    function photoGrid(j) { return j.photos.length ? `<div class="photo-grid">${j.photos.map(p => `<div class="photo"><figure><img data-photo="${attr(p.id)}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>${role === 'admin' && !j.supplements.some(s => s.photoId === p.id) ? `<button type="button" class="iconbtn" data-act="delete-photo" data-id="${attr(j.id)}" data-extra="${attr(p.id)}" aria-label="Ta bort foto">${ic('close', 'sm')}</button>` : ''}</div>`).join('')}</div>` : '<p class="why">Inga foton än.</p>'; }
+    function jobRowsAdmin(j) {
+        const open = !D.closed(j), k = key => j.id + ':' + key, rows = [];
+        const fresh = j.supplements.filter(s => s.status === 'new');
+        if (j.supplements.length)
+            rows.push(infoRow(k('supp'), 'Tillägg', fresh.length ? `${fresh.length === 1 ? 'En ny skada' : fresh.length + ' nya skador'} att bedöma` : `${j.supplements.length} bedömda`, j.supplements.map(s => `<div class="history-row"><strong>${esc(s.text)}</strong><br><span>${esc(name(s.actor))}, ${esc(new Date(s.at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }))}. ${s.status === 'new' ? 'Inte bedömd.' : 'Bedömd.'}</span>${s.status === 'new' && open ? rowActions(btn('Bedöm skadan', 'add-task', { id: j.id, extra: s.id, icon: 'plus' })) : ''}</div>`).join('')));
+        if (j.case || w().modules.includes('insurance')) {
+            const c = j.case;
+            rows.push(infoRow(k('ins'), 'Försäkring', c ? `${c.company}. ${c.granted ? `${amount(c.granted)} av ${money(c.requested)} beviljat` : 'Inget beviljat än'}` : 'Inget ärende', c ? `${detailList([['Skadenummer', c.number], ['Handläggare', c.handler], ['Kalkyl', c.calc], ['Begärt', money(c.requested)], ['Beviljat', c.granted ? money(c.granted) : 'Inget än'], ['Självrisk', money(c.deductible)], ['Senaste kontakt', fmt(c.lastContact)], ['Nästa uppföljning', fmt(c.followup)], ['Läge', c.status]])}${c.notes ? `<p class="why">${esc(c.notes)}</p>` : ''}<p class="why">Beviljat belopp är inget löfte om utbetalning.</p>${open ? rowActions(btn('Ändra ärendet', 'case', { id: j.id, icon: 'edit' }), btn('Kopiera uppföljning', 'copy-followup', { id: j.id, icon: 'copy' }), btn('Flytta uppföljning', 'followup', { id: j.id, extra: 'insurance', icon: 'calendar' })) : ''}` : `<p class="why">Inget försäkringsärende kopplat.</p>${open ? rowActions(btn('Lägg till ärende', 'case', { id: j.id, icon: 'plus' })) : ''}`));
+        }
+        const p = j.price, risk = D.priceRisk(j), hasPrice = p.base || p.forecast || j.labor || j.material;
+        const priceRows = [['Prisform', PRICE_FORM[p.form]], ['Pris', p.base ? money(p.base) : ''], ['Prognos', p.forecast ? money(p.forecast) : ''], ['Arbete', j.labor ? money(j.labor) : ''], ['Material', j.material ? money(j.material) : ''], ['Villkor', p.terms]].filter(([, v]) => v);
+        const invoiceText = j.stage === 'invoiced' ? 'Fakturerad, ' + (j.invoice?.ref || '') : j.stage === 'delivered' ? 'Fakturan är inte skickad' : '';
+        const priceSummary = hasPrice ? `${PRICE_FORM[p.form]} ${money(p.base || p.forecast)}${risk ? '. ' + (risk.level === 'high' ? 'Över gränsen' : 'Nära gränsen') : ''}` : 'Inget pris inlagt';
+        rows.push(infoRow(k('price'), 'Pris och faktura', invoiceText ? `${priceSummary}. ${invoiceText}` : priceSummary, `${hasPrice ? detailList(priceRows) : '<p class="why">Inget pris inlagt.</p>'}${invoiceText ? `<p class="invoice-state">${esc(invoiceText)}.</p>` : ''}${risk ? `<p class="why">${esc(risk.text)} Gräns ${money(risk.limit)}.</p>` : ''}${rowActions(open ? btn(hasPrice ? 'Ändra priset' : 'Lägg in pris', 'price', { id: j.id, icon: 'edit' }) : '', j.stage === 'delivered' ? btn('Markera fakturerad', 'invoice', { id: j.id, icon: 'check' }) : '')}`));
+        rows.push(infoRow(k('photo'), 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`));
+        rows.push(infoRow(k('parts'), 'Reservdelar', j.parts.length ? j.parts.map(x => `${x.name}, ${PART_STATUS[x.status] || x.status}`).join('. ') : 'Inga', `${j.parts.length ? j.parts.map(x => `<div class="setting-row"><div><strong>${esc(x.name)}</strong><div class="why">${esc(upperFirst(PART_STATUS[x.status] || x.status))}</div></div>${open && x.status !== 'received' ? btn('Delen har kommit', 'part-received', { id: j.id, extra: x.id, icon: 'check' }) : ''}</div>`).join('') : '<p class="why">Inga reservdelar registrerade.</p>'}${open && activeTasks(j).length ? rowActions(btn('Lägg till del', 'part', { id: j.id, icon: 'plus' })) : ''}`));
+        const last = j.history[0];
+        rows.push(infoRow(k('hist'), 'Historik', j.history.length <= 1 ? `Registrerad ${D.relDay(j.created)}` : `${j.history.length} händelser, senast ${D.relDay(last.at.slice(0, 10))}`, `${j.history.map(h => `<div class="history-row"><strong>${esc(h.text)}</strong><br><span>${esc(h.actor)}, ${esc(new Date(h.at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }))}</span></div>`).join('') || '<p class="why">Inga händelser.</p>'}${open ? rowActions(btn('Skriv anteckning', 'contact', { id: j.id, extra: 'note', icon: 'note' })) : ''}`));
+        rows.push(infoRow(k('cust'), 'Kund och jobb', `${j.customer || 'Kund ej angiven'}. Ansvarig ${name(j.ownerId)}`, `<p class="job-description">${esc(j.description)}</p>${detailList([['Kund', j.customer || 'Ej angiven'], ['Kontakt', j.contact], ['Ansvarig', name(j.ownerId)], ['Inkommen', fmt(j.created)], ['Utlämning', fmt(j.due)], ['Först utlovad', fmt(j.originalDue)]])}${open ? rowActions(btn('Ring ' + D.addressee(j.customer), 'contact', { id: j.id, extra: 'customer', icon: 'phone' })) : ''}`));
+        return `<div class="info-rows">${rows.join('')}</div>`;
+    }
+    const upperFirst = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+    function jobView() {
+        const j = getJob(jobId), isAdmin = role === 'admin';
+        if (!isAdmin && !j.tasks.some(t => t.assignee === employee))
+            return '<div class="panel empty">Detta jobb är inte tilldelat dig.</div>';
+        const open = !D.closed(j), done = j.tasks.filter(t => t.status === 'done').length, tasks = isAdmin ? j.tasks : j.tasks.filter(t => t.assignee === employee);
+        const jobMenu = isAdmin && open ? menu('Fler val för jobbet', [menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })]) : '';
+        const bar = `<div class="job-bar"><div class="job-bar-start"><span class="job-brand">${brand(true)}</span><button type="button" class="back" data-act="nav" data-extra="${isAdmin ? 'jobs' : 'mine'}">${ic('back')} ${isAdmin ? 'Jobb' : 'Mina jobb'}</button></div><div class="job-bar-end"><span class="job-bell">${bell()}</span>${jobMenu}</div></div>`;
+        const head = `<header class="job-hero">${vehicle(j, 'heading')}<p class="job-due">${esc(dueLine(j))}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
+        const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${tasks.map(t => momentCard(j, t, j.tasks.indexOf(t), isAdmin)).join('')}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
+        const side = isAdmin ? jobRowsAdmin(j) : `<div class="info-rows">${infoRow(j.id + ':photo', 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`)}</div>`;
+        return `${bar}<div class="job-layout"><div class="job-main">${head}${isAdmin ? hinderBox(j) : ''}${work}</div><aside class="job-side" aria-label="Övrigt om jobbet">${side}</aside></div>`;
+    }
+    /* V3 Medarbetarens vy (bild 2): one big button for what can start now, plain reasons for the rest. */
+    function workWindow(t) {
+        const [h, m] = t.time.split(':').map(Number), end = h * 60 + m + Number(t.minutes || 0), endText = `${String(Math.floor(end / 60) % 24).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+        const res = t.resource ? w().resources.find(r => r.id === t.resource)?.name : '';
+        const when = `${t.date === D.day() ? '' : D.relDay(t.date) + ' '}${t.time} till ${endText}`;
+        return upperFirst(res ? `${res}, ${when}` : when);
+    }
+    function employeeView(person, preview = false) {
+        const p = D.member(w(), person);
+        if (!p)
+            return '<div class="panel empty">Ingen medarbetare är vald.</div>';
+        const list = D.workerList(w(), person), e = preview ? person : '', now = list.now;
+        const car = j => preview ? vehicle(j, 'card') : `<button type="button" class="worker-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'card')}</button>`;
+        const top = now ? `<section class="worker-now" aria-labelledby="worker-task-${attr(now.task.id)}">${statusBadge(now.status)}${car(now.job)}<h2 class="worker-task" id="worker-task-${attr(now.task.id)}">${esc(now.task.name)}</h2><p class="worker-when">${esc(workWindow(now.task))}</p>${now.task.status === 'running' ? btn('Klar', 'task-done', { id: now.job.id, tid: now.task.id, extra: e, class: 'primary worker-main', icon: 'check' }) : btn(now.task.status === 'paused' ? 'Fortsätt jobbet' : 'Starta jobbet', 'task-start', { id: now.job.id, tid: now.task.id, extra: e, class: 'accent worker-main', icon: 'play' })}</section><div class="worker-actions">${btn('Ny skada? Stoppa och fota', 'report', { id: now.job.id, tid: now.task.id, extra: e, icon: 'photo' })}${btn('Anmäl ett problem', 'task-problem', { id: now.job.id, tid: now.task.id, extra: e, icon: 'flag' })}</div>` : `<section class="worker-now worker-empty"><h2 class="worker-task">Inget kan startas just nu</h2><p class="worker-when">${list.blocked.length ? 'Det du har väntar på något. Se nedan.' : 'Du har inga öppna moment.'}</p></section>`;
+        const row = (x, reason) => { const tag = preview ? 'div' : 'button', act = preview ? '' : ` type="button" data-act="open-job" data-id="${attr(x.job.id)}"`; return `<${tag} class="worker-row"${act}><span class="worker-row-top">${vehicle(x.job)}${statusBadge(x.status)}</span><span class="worker-row-task">${esc(x.task.name)}</span><span class="worker-reason">${esc(reason)}</span></${tag}>`; };
+        const next = list.next.length ? `<section class="worker-group">${groupTitle('Sedan', list.next.length)}<div class="panel worker-list">${list.next.map(x => row(x, workWindow(x.task))).join('')}</div></section>` : '';
+        const blocked = list.blocked.length ? `<section class="worker-group">${groupTitle('Inte redo än', list.blocked.length)}<div class="panel worker-list">${list.blocked.map(x => row(x, x.reason)).join('')}</div></section>` : '';
+        const head = preview ? `<h2 class="worker-title">Nästa jobb</h2>` : `<div class="page-head"><div><h1>Nästa jobb</h1></div></div>`;
+        return `<div class="worker${preview ? ' worker-preview' : ''}">${head}${top}${next}${blocked}</div>`;
+    }
+    /* V3 Planering (bild 2 och 4): one row per person on a time axis; the colour is the status, a tap opens the job. */
+    const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const clock = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const WEEKDAYS = ['Sön', 'Mån', 'Tis', 'Ons', 'Tor', 'Fre', 'Lör'];
+    const MONTHS = ['Januari', 'Februari', 'Mars', 'April', 'Maj', 'Juni', 'Juli', 'Augusti', 'September', 'Oktober', 'November', 'December'];
+    const PLAN_LEGEND = ['ready', 'running', 'waiting', 'stopped'];
+    /* Weeks scroll sideways one at a time; a red arrow on Fre shows weekend work. Hours scroll too, 07 to 16 first. */
+    let planWeekShown = '', planHour = null;
+    const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return isoDay(d); };
+    const mondayOf = iso => { const d = new Date(iso + 'T12:00:00'); return addDays(iso, -((d.getDay() + 6) % 7)); };
+    const arrow = (act, extra, label, cls) => `<button type="button" class="plan-more ${cls}" data-act="${act}" data-extra="${attr(extra)}" aria-label="${attr(label)}" title="${attr(label)}">${ic('arrow')}</button>`;
+    function planWeek() {
+        const used = D.plannedDates(w()), here = mondayOf(planDate), now = mondayOf(D.day());
+        const lo = [here, now, planWeekShown || here].sort()[0], hi = [here, now, planWeekShown || here].sort()[2];
+        const first = addDays(lo, -8 * 7), last = addDays(hi, 16 * 7), weeks = [];
+        for (let m = first; m <= last; m = addDays(m, 7)) weeks.push(m);
+        const chip = iso => { const x = new Date(iso + 'T12:00:00'); return `<button type="button" class="day-chip${iso === planDate ? ' on' : ''}" data-act="plan-date" data-extra="${iso}" aria-pressed="${iso === planDate}"${iso === D.day() ? ' aria-current="date"' : ''} aria-label="${attr(longDate(iso))}"><span>${WEEKDAYS[x.getDay()]}</span><strong>${x.getDate()}</strong></button>`; };
+        const week = m => {
+            const days = Array.from({ length: 7 }, (_, i) => addDays(m, i)), weekend = days.slice(5), open = weekend.includes(planDate), busy = weekend.find(d => used.has(d));
+            const shown = open ? days : days.slice(0, 5);
+            /* The month stands above Monday, and above the 1st when a new month starts in the week. */
+            const month = (iso, i) => { const x = new Date(iso + 'T12:00:00'); return i === 0 || x.getDate() === 1 ? MONTHS[x.getMonth()] : ''; };
+            return `<div class="week" data-week="${m}">${shown.map((iso, i) => `<span class="day-cell"><span class="day-month" aria-hidden="true">${month(iso, i)}</span><span class="day-box">${chip(iso)}${i === 4 && !open && busy ? arrow('plan-date', busy, `Det finns planerat arbete i helgen. Visa ${longDate(busy)}`, 'plan-weekend') : ''}</span></span>`).join('')}</div>`;
+        };
+        return `<div class="day-chips"><button type="button" class="day-step" data-act="plan-week" data-extra="-1" aria-label="Förra veckan">${ic('back')}</button><div class="week-strip" aria-label="Välj dag. Svep i sidled för att byta vecka.">${weeks.map(week).join('')}</div><button type="button" class="day-step" data-act="plan-week" data-extra="1" aria-label="Nästa vecka">${ic('chev')}</button></div>`;
+    }
+    /* On a phone the top bar stays put, so the dates and hours stop just below it. */
+    function planStickyTop() {
+        const bar = document.querySelector('.mobile-top'), sticky = bar && bar.offsetParent !== null && getComputedStyle(bar).position === 'sticky';
+        app.style.setProperty('--plan-top', sticky ? bar.offsetHeight + 'px' : '0px');
+    }
+    addEventListener('resize', () => { if (view === 'plan') planStickyTop(); });
+    let planLead = 'board', planReturn = false;
+    /* A quick, soft scroll (about 0.4 s) that the browser's own smooth scroll cannot promise over many weeks. */
+    function glide(el, left, ms = 420) {
+        if (!el) return;
+        const from = el.scrollLeft, to = Math.max(0, Math.min(left, el.scrollWidth - el.clientWidth));
+        if (Math.abs(to - from) < 1) return;
+        if (smooth() === 'auto') { el.scrollLeft = to; return; }
+        const snap = el.style.scrollSnapType, t0 = performance.now(), ease = x => 1 - Math.pow(1 - x, 3);
+        el.style.scrollSnapType = 'none';
+        const step = now => { if (!el.isConnected) return; const x = Math.min(1, (now - t0) / ms); el.scrollLeft = from + (to - from) * ease(x); if (x < 1) requestAnimationFrame(step); else el.style.scrollSnapType = snap; };
+        requestAnimationFrame(step);
+    }
+    for (const type of ['pointerdown', 'touchstart', 'wheel']) app.addEventListener(type, e => { planLead = e.target.closest?.('.plan-axis-scroll') ? 'axis' : 'board'; }, { passive: true, capture: true });
+    const smooth = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    function planAfterRender() {
+        const strip = app.querySelector('.week-strip'), board = app.querySelector('.plan-scroll');
+        if (strip) {
+            const target = strip.querySelector(`[data-week="${planWeekShown || mondayOf(planDate)}"]`) || strip.querySelector(`[data-week="${mondayOf(planDate)}"]`);
+            if (target) strip.scrollTo({ left: target.offsetLeft, behavior: 'instant' });
+            strip.addEventListener('scroll', () => { const i = Math.round(strip.scrollLeft / strip.clientWidth); planWeekShown = strip.children[i]?.dataset.week || planWeekShown; }, { passive: true });
+        }
+        planStickyTop();
+        if (board) {
+            const hour = () => app.querySelector('.plan-axis').clientWidth / 24, axisBox = app.querySelector('.plan-axis-scroll');
+            /* The hours sit in the sticky header, apart from the rows, so the two scrollers follow each other. */
+            const follow = (from, to) => { if (to && Math.abs(to.scrollLeft - from.scrollLeft) > .5) to.scrollLeft = from.scrollLeft; };
+            /* Only the row the finger or mouse is on leads, so a smooth scroll is never pulled back. */
+            board.scrollTo({ left: (planHour ?? 7) * hour(), behavior: 'instant' });
+            follow(board, axisBox);
+            axisBox?.addEventListener('scroll', () => { if (!axisBox.isConnected) return; if (planLead === 'axis') follow(axisBox, board); }, { passive: true });
+            const late = app.querySelector('.plan-late'), early = app.querySelector('.plan-early'), mark = () => {
+                if (late) late.hidden = board.scrollLeft / hour() + 9 >= Number(late.dataset.extra) - .05;
+                if (early) early.hidden = board.scrollLeft / hour() <= Number(early.dataset.extra) + .05;
+            };
+            board.addEventListener('scroll', () => { if (!board.isConnected) return; if (planLead !== 'axis') follow(board, axisBox); planHour = board.scrollLeft / hour(); mark(); }, { passive: true });
+            mark();
+            if (planReturn) {
+                planReturn = false;
+                planLead = 'board';
+                const today = strip?.querySelector(`[data-week="${mondayOf(D.day())}"]`);
+                requestAnimationFrame(() => { if (today) glide(strip, today.offsetLeft); glide(board, 7 * hour()); });
+            }
+        }
+    }
+    function planBlock(b, plan) {
+        const span = (plan.to - plan.from) * 60, left = (b.start - plan.from * 60) / span * 100, width = (b.end - b.start) / span * 100, j = b.job;
+        const label = `${j.car} ${j.reg}, ${b.task.name}, ${clock(b.start)} till ${clock(b.end)}, ${b.status.label}`;
+        return `<button type="button" class="plan-block status-${b.status.code}" data-act="open-job" data-id="${attr(j.id)}" style="--left:${left.toFixed(3)}%;--width:${width.toFixed(3)}%;--lane:${b.lane}" aria-label="${attr(label)}" title="${attr(label)}"><span class="plan-block-top">${carSwatch(j.carColor)}<strong class="plan-model">${esc(j.car)}</strong></span><span class="plan-reg"><span>${esc(j.reg)}</span>${ic(b.status.icon, 'sm plan-icon')}</span><span class="plan-task">${esc(b.task.name)}</span></button>`;
+    }
+    function planView() {
+        const plan = D.planDay(w(), planDate), hours = Array.from({ length: plan.to - plan.from + 1 }, (_, i) => plan.from + i);
+        const count = !plan.open ? 'Inga moment kvar att göra' : plan.blocked ? `${plan.blocked} av ${plan.open} moment kan inte starta` : `Alla ${plan.open} moment kan starta eller pågår`;
+        const summary = planDate === D.day() ? count : `${upperFirst(longDate(planDate))}: ${count.charAt(0).toLowerCase() + count.slice(1)}`;
+        const head = `<div class="page-head plan-head"><div><h1>Planering</h1><p>${esc(summary)}</p></div>${btn('Planera moment', 'plan-pick', { class: 'primary head-plan', icon: 'plus' })}</div>`;
+        const legend = where => `<ul class="plan-legend legend-${where}" aria-label="Färgerna betyder">${PLAN_LEGEND.map(code => `<li>${statusBadge({ code, ...D.DISPLAY_STATUS[code] })}</li>`).join('')}</ul>`;
+        const late = (plan.late ? arrow('plan-late', Math.ceil(plan.lastEnd / 60), 'Det finns planerat arbete efter kl. 16. Visa senare tider', 'plan-late') : '')
+            + (plan.early ? arrow('plan-early', Math.floor(plan.firstStart / 60), 'Det finns planerat arbete före kl. 07. Visa tidigare tider', 'plan-early') : '');
+        const axis = `<div class="plan-axis"><span class="sr-only">Tidslinje från 00 till 24. Svep i sidled för fler tider.</span>${hours.map((h, i) => `<span aria-hidden="true" style="--at:${(i / (hours.length - 1) * 100).toFixed(3)}%"${h % 2 ? ' class="odd"' : ''}>${String(h).padStart(2, '0')}</span>`).join('')}</div>`;
+        const rows = plan.rows.map(r => `<section class="plan-row" aria-label="${attr(r.member.name)}"><div class="plan-who"><h2>${esc(r.member.name)}</h2><p class="plan-line tone-${r.line.tone}">${['stopped', 'waiting', 'draft'].includes(r.line.tone) ? `<span class="plan-line-icon status-${r.line.tone}">${ic(D.DISPLAY_STATUS[r.line.tone].icon, 'sm')}</span>` : ''}<span>${esc(r.line.text)}</span></p></div><div class="plan-track" style="--lanes:${r.lanes};--hours:${plan.to - plan.from}">${r.blocks.map(b => planBlock(b, plan)).join('')}</div></section>`).join('');
+        /* Dates and hours stay at the top while the people scroll past underneath. */
+        const top = `<div class="plan-wrap"><div class="panel plan-board plan-top"><div class="plan-axis-scroll"><div class="plan-inner"><div class="plan-axis-row"><span class="plan-axis-gap"></span>${axis}</div></div></div></div>${late}</div>`;
+        return `${head}<div class="plan-sticky"><div class="plan-tools">${planWeek()}${legend('top')}</div>${top}</div><div class="plan-wrap"><div class="panel plan-board plan-body"><div class="plan-scroll"><div class="plan-inner">${rows}</div></div></div></div>${legend('bottom')}`;
+    }
+    function planPick() {
+        const rows = w().jobs.filter(j => !D.closed(j)).flatMap(j => j.tasks.filter(t => !D.finished(t)).map(t => [`${j.id}|${t.id}`, `${j.car} ${j.reg} · ${t.name} · ${name(t.assignee)}, ${D.relDay(t.date)} ${t.time}`]));
+        showModal('Planera moment', rows.length ? fields([field('Vilket moment?', select('pick', [['', 'Välj moment'], ...rows], '', 'required'), true)]) : '<p>Det finns inga öppna moment att planera.</p>', fd => { const [jid, tid] = String(fd.get('pick') || '').split('|'), j = getJob(jid), t = j?.tasks.find(x => x.id === tid); D.ensure(t, 'Välj ett moment.'); modal.addEventListener('close', () => setTimeout(() => assign(j, t)), { once: true }); }, 'Fortsätt');
+    }
+    function settingsView() { const cw = w(); return `<button type="button" class="back" data-act="nav" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Inställningar</h1><p>Det du ändrar här gäller hela arbetsplatsen.</p></div>${btn('Ny arbetsplats', 'new-workspace', { class: 'primary', icon: 'plus' })}</div><div class="settings-grid"><section class="panel panel-pad"><div class="queue-head"><h2>Företagsprofil</h2>${btn('Ändra', 'profile', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Företag', cw.name], ['Ägare', D.owner(cw).name], ['Kontakt', cw.contact], ['Aktiva arbetsområden', cw.modules.filter(x => x !== 'insurance').map(areaName).join(', ') || 'Grundplattform']])}<p class="muted small">Arbetsplatserna hålls isär i demon. Det finns ingen riktig inloggning eller behörighet än.</p></section><section class="panel panel-pad"><h2>Verksamhetsområden</h2><p class="small muted" style="margin:8px 0">Välj vad ni arbetar med. Allt hamnar på samma jobb och på Idag.</p>${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => `<label class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${id === 'insurance' ? 'Besked och finansiering' : esc(m.templates.join(', '))}</span></span><input type="checkbox" class="switch" data-change="module" data-extra="${id}" ${cw.modules.includes(id) ? 'checked' : ''} aria-label="Aktivera ${attr(m.name)}"></label>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Personal</h2>${btn('Lägg till', 'new-member', { class: 'smallbtn', icon: 'plus' })}</div>${cw.members.map(m => `<div class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${m.id === D.owner(cw).id ? 'Ägare · arbetsledare' : m.role === 'admin' ? 'Arbetsledare' : m.noApp ? 'Medarbetare · utan app' : 'Medarbetare'}</span></span>${m.role !== 'admin' || D.isOwner(cw, actor()) || m.id === actor().id ? btn('Ändra', 'edit-member', { id: m.id, class: 'smallbtn', icon: 'edit' }) : ''}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Momentmallar & resurser</h2>${btn('Resurs', 'new-resource', { class: 'smallbtn', icon: 'plus' })}</div>${['core', ...cw.modules.filter(x => x !== 'insurance')].map(id => `<div class="setting-row"><span><strong>${areaName(id)}</strong><br><span class="small muted">${esc((cw.templates[id] || D.MODULES[id].templates).join(', '))}</span></span>${btn('Mallar', 'templates', { id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}${cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core').map(r => `<div class="setting-row"><span><strong>${esc(r.name)}</strong><br><span class="small muted">Resurs · ${esc(areaName(r.area))}</span></span>${btn('Ändra', 'edit-resource', { id: r.id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Prisgrund för nya jobb</h2>${btn('Ändra', 'defaults', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Exempelgräns', cw.settings.percent + ' %'], ['Högsta tillägg', money(cw.settings.cap)], ['Avtalsreferens', cw.settings.terms]])}<p class="small muted">Sparade order ändras inte retroaktivt. Kontrollera faktisk avtalsgrund före skarp drift.</p></section><section class="panel panel-pad"><h2>Demodata & säkerhetskopia</h2><p class="small muted" style="margin:9px 0 13px">Endast den här arbetsplatsen, inklusive lokalt sparade bilder. Ingen synk eller garanterad beständighet.</p><div class="btn-row">${btn('Exportera', 'export', { icon: 'download', class: 'smallbtn' })}${btn('Importera', 'import', { icon: 'upload', class: 'smallbtn' })}${btn('Återställ demo', 'reset', { icon: 'refresh', class: 'danger smallbtn' })}</div></section></div>`; }
+    /* The assistant: questions in your own words, typed or spoken. Answers come from the workspace in the app. */
+    const chatButtons = list => list?.length ? `<div class="chat-actions">${list.map(b => btn(b.label, b.act, { id: b.id, tid: b.tid, extra: b.extra, class: 'smallbtn' })).join('')}</div>` : '';
+    function assistantView() { const m = D.metrics(w()); return `<button type="button" class="back" data-act="nav" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Din assistent</h1><p>Fråga med egna ord, skriv eller prata. Håll in loggan eller tryck på mikrofonen.</p></div></div><div class="panel chat-surface"><div class="assistant-badge">${ic('spark')} <span><strong>Demoassistent</strong> · svarar från appens data</span></div><div class="chat-log" aria-live="polite"><div class="chat-message">Hej ${esc(name(leadId()))}! Du har ${m.active} aktiva jobb, ${m.today} ${m.today === 1 ? 'bil som lämnas' : 'bilar som lämnas'} ut idag och ${m.invoice} jobb att fakturera. Vad behöver du hjälp med?</div>${chat.map(x => `<div class="chat-message ${x.role === 'user' ? 'user' : ''}">${x.voice ? `<span class="chat-voice">${ic('mic', 'sm')} Sagt</span>` : ''}${esc(x.text)}${x.role === 'user' ? '' : chatButtons(x.buttons)}</div>`).join('')}${chatSuggestion ? `<div class="chat-message"><strong>Förslag: ${esc(chatSuggestion.text)}</strong><p class="small muted" style="margin:6px 0">Kontrollera och bekräfta innan något sparas.</p>${btn('Granska påminnelse', 'assistant-confirm', { class: 'primary smallbtn', icon: 'check' })} ${btn('Avstå', 'assistant-cancel', { class: 'smallbtn' })}</div>` : ''}</div><div class="chat-chips">${[...A.EXAMPLES.filter(q => w().modules.includes('insurance') || !/försäkring/i.test(q)), 'Påminn mig att följa upp kunden'].map(q => btn(q, 'ask', { extra: q, class: 'smallbtn' })).join('')}</div><form id="chat-form" class="chat-form"><input name="question" placeholder="Skriv en fråga eller påminnelse…" required aria-label="Fråga assistenten" autocomplete="off"><button class="btn mic-btn" type="button" data-act="listen" aria-label="Prata med assistenten">${ic('mic')}</button><button class="btn primary" type="submit" aria-label="Skicka">${ic('arrow')}</button></form></div><div class="notice info" style="max-width:790px">${ic('lock', 'sm')} Assistenten skickar ingen data från appen och fattar inga beslut. Ändringar öppnas i vanliga dialoger och sparas först när du bekräftar. Talet blir text i webbläsarens egen taligenkänning, som kan skicka ljudet till Apple eller Google.</div>`; }
+    function ask(q, voice = false) { q = String(q || '').trim(); if (!q)
+        return; chat.push({ role: 'user', text: q, voice }); chatSuggestion = null; const r = A.answer(w(), q); chatSuggestion = r.suggestion || null; chat.push({ role: 'assistant', text: r.text, buttons: r.buttons || [] }); if (view !== 'assistant') {
+        view = 'assistant';
+        jobId = '';
+    } render(); requestAnimationFrame(() => app.querySelector('.chat-log')?.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); if (voice)
+        speak(r.text.split('\n').slice(0, 6).map(x => x.replace(/[•]/g, '').trim().replace(/[.:]$/, '')).filter(Boolean).join('. ').replace(/(\d{2}:\d{2})–(\d{2}:\d{2})/g, '$1 till $2') + '.'); if (r.run)
+        setTimeout(() => runAssistant(r.run), voice ? 700 : 0); }
+    /* Speech. The browser turns speech into text, and answers to spoken questions are read aloud. Nothing from the app is sent anywhere. */
+    let recog = null, heard = '';
+    const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+    function speak(text) { const synth = globalThis.speechSynthesis; if (!synth || !globalThis.SpeechSynthesisUtterance) return; synth.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/•/g, '').replace(/·/g, ',')); u.lang = 'sv-SE'; const v = synth.getVoices().find(x => /^sv/i.test(x.lang)); if (v) u.voice = v; synth.speak(u); }
+    function listen() {
+        globalThis.speechSynthesis?.cancel();
+        if (!SR) {
+            if (view !== 'assistant') setView('assistant');
+            app.querySelector('#chat-form input')?.focus();
+            toast('Den här webbläsaren kan inte tolka tal. Använd mikrofonen på tangentbordet i stället.', true);
+            return;
+        }
+        recog?.abort();
+        heard = '';
+        const r = new SR();
+        recog = r;
+        r.lang = 'sv-SE'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+        showModal('Jag lyssnar', `<div class="listen"><span class="listen-pulse" aria-hidden="true">${ic('mic')}</span><p class="listen-text" aria-live="polite">Säg din fråga, till exempel ”Vad gör Samir imorgon?”</p></div>`, () => { const text = heard.trim(); recog?.stop(); recog = null; if (!text) { setTimeout(listen); return; } setTimeout(() => ask(text, true)); }, 'Klar', { cls: 'listen-form' });
+        const out = () => document.querySelector('.listen-text');
+        r.onresult = e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); recog = null; closeModal(); ask(text, true); } };
+        r.onerror = e => { if (recog !== r) return; recog = null; const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen, eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg && out()) { out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } };
+        r.onend = () => { if (recog === r) { recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) { out().textContent = 'Jag hörde inget. Försök igen.'; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } } };
+        try { r.start(); } catch (e) { recog = null; toast('Taligenkänningen kunde inte starta.', true); }
+    }
+    /* Hold the logo to talk. A short tap opens the assistant. */
+    let pressTimer = 0, longPressed = false;
+    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; navigator.vibrate?.(15); listen(); }, 450); });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
+        app.addEventListener(type, () => clearTimeout(pressTimer));
+    app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
+    document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand-btn, [data-act=listen]')) globalThis.speechSynthesis?.cancel(); }, true);
+    /* A change the assistant suggests opens the usual dialog, filled in where it could tell what you meant. */
+    function runAssistant(x) { try {
+        if (x.act === 'new-job') return newJob();
+        const j = getJob(x.id), pre = { assignee: x.assignee || '', date: x.date || '' };
+        if (x.act === 'add-task') addTask(j, '', pre);
+        else if (x.act === 'assign') assign(j, getTask(j, x.tid), pre);
+    } catch (e) { toast(e.message, true); } }
+    const options = (rows, value) => rows.map(([v, n]) => `<option value="${attr(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    const field = (label, control, full = false, help = '') => {
+        const tail = `${control}${help ? `<span class="help">${esc(help)}</span>` : ''}`;
+        /* A row of choices is a group, not one control, so it gets a group with the label as its name. */
+        return control.startsWith('<div class="chip-row choice')
+            ? `<div class="field ${full ? 'full' : ''}" role="radiogroup" aria-label="${attr(label)}"${control.includes(' required') ? ' aria-required="true"' : ''}><span aria-hidden="true">${esc(label)}</span>${tail}</div>`
+            : `<label class="field ${full ? 'full' : ''}">${esc(label)}${tail}</label>`;
+    };
+    const input = (key, value = '', type = 'text', extra = '') => `<input name="${attr(key)}" type="${type}" value="${attr(value)}" ${extra}>`;
+    const textArea = (key, value = '', extra = '') => `<textarea name="${attr(key)}" ${extra}>${esc(value)}</textarea>`;
+    /* One rule for every choice in the app: few and short choices are shown as buttons, the same chips as "Hur fick du svaret?",
+       so one tap is enough. Many or long choices stay a list. A "Välj ..." row is only a prompt and is not a button.
+       data-list keeps a list where the choices change with another field, so the field does not change shape under the finger. */
+    const CHOICE = { count: 7, total: 60, each: 16 };
+    /* Names that become choices (people and resources) are kept short enough to be buttons. */
+    const NAME_HELP = `Högst ${CHOICE.each} tecken (max bredd för appens knappar).`;
+    const shortName = (key, value = '') => input(key, value, 'text', `required maxlength="${CHOICE.each}"`);
+    const nameFits = v => D.ensure(v.length <= CHOICE.each, `Namnet får vara högst ${CHOICE.each} tecken. Korta det, till exempel med en initial.`);
+    const prompt = ([v, n]) => v === '' && /^Välj/.test(n);
+    const asChips = rows => { const real = rows.filter(r => !prompt(r)), len = real.map(([, n]) => String(n).length); return real.length > 1 && real.length <= CHOICE.count && len.reduce((a, b) => a + b, 0) <= CHOICE.total && Math.max(...len) <= CHOICE.each; };
+    const chips = (key, rows, value, extra) => {
+        const real = rows.filter(r => !prompt(r)), req = /\brequired\b/.test(extra) ? ' required' : '';
+        /* Like a list, an unknown value falls back to the first choice, unless there is a prompt. */
+        const on = real.some(([v]) => String(v) === String(value)) ? String(value) : rows.some(prompt) ? null : String(real[0][0]);
+        return `<div class="chip-row choice" data-choice="${attr(key)}">${real.map(([v, n]) => `<label class="chip-choice"><input type="radio" name="${attr(key)}" value="${attr(v)}"${String(v) === on ? ' checked' : ''}${req}><span>${esc(n)}</span></label>`).join('')}</div>`;
+    };
+    const select = (key, rows, value, extra = '') => asChips(rows) && !/data-list/.test(extra) ? chips(key, rows, value, extra) : `<select name="${key}" ${extra}>${options(rows, value)}</select>`;
+    /* With nothing chosen, the form still sends the field empty, just as a list with "Välj ..." does. */
+    document.addEventListener('formdata', e => { for (const g of e.target.querySelectorAll('[data-choice]')) if (!e.formData.has(g.dataset.choice)) e.formData.set(g.dataset.choice, ''); }, true);
+    /* Swap the choices of one field, for example when the area changes. */
+    const refill = (form, key, rows) => {
+        const old = form.querySelector(`[data-choice="${key}"]`) || form.querySelector(`select[name="${key}"]`);
+        if (!old) return;
+        const req = old.matches('select[required]') || !!old.querySelector('input[required]'), html = select(key, rows, '', [req ? 'required' : '', old.hasAttribute('data-list') ? 'data-list' : ''].join(' ').trim());
+        const group = old.closest('[role="radiogroup"]'), label = group ? group.getAttribute('aria-label') : old.closest('label.field')?.firstChild?.textContent || '';
+        const holder = group || old.closest('label.field');
+        if (holder) holder.outerHTML = field(label, html, holder.classList.contains('full'));
+        else old.outerHTML = html;
+    };
+    const fields = arr => `<div class="form-grid">${arr.join('')}</div>`;
+    const members = () => w().members.map(m => [m.id, m.name]);
+    const areas = () => ['core', ...w().modules.filter(x => x !== 'insurance')].map(id => [id, areaName(id)]);
+    const files = () => '<input type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/gif" capture="environment">';
+    const check = (key, value, label, checked = false) => `<label class="checkbox-line"><input type="checkbox" name="${attr(key)}" value="${attr(value)}" ${checked ? 'checked' : ''}>${esc(label)}</label>`;
+    const formValue = (fd, k) => String(fd.get(k) || '').trim();
+    let modalLocked = false;
+    function showModal(title, body, handler, submit = 'Spara', opts = {}) {
+        modalHandler = handler;
+        modalLocked = !!opts.locked;
+        modal.classList.toggle('msg-dialog', !!opts.message);
+        if (!opts.cls)
+            answerContext = null;
+        document.querySelector('#modal-content').innerHTML = `<div class="dialog-head"><h2 id="modal-title">${opts.head || esc(title)}</h2>${opts.locked ? '' : `<button type="button" class="iconbtn" data-act="close-modal" aria-label="Stäng">${ic('close')}</button>`}</div><form id="dialog-form" class="dialog-body ${opts.cls || ''}">${body}<div class="form-error" role="alert"></div>${opts.foot || `<div class="dialog-foot">${btn('Avbryt', 'close-modal', { class: 'ghost' })}${handler ? `<button type="submit" class="btn primary">${esc(submit)}</button>` : ''}</div>`}</form>`;
+        if (!modal.open)
+            modal.showModal();
+    }
+    function closeModal() { if (modal.open)
+        modal.close(); modalHandler = null; }
+    function formCommit(fn, msg = 'Sparat') { commit(fn); render(); toast(msg); }
+    function localActor(a, extra) { if (!extra)
+        return a; D.ensure(a.role === 'admin' && split && w().members.some(m => m.id === extra && m.role === 'employee'), 'Ogiltig demoroll.'); return { role: 'employee', id: extra }; }
+    function requireJobAccess(cw, a, j) { D.ensure(!D.closed(j), 'Jobbet är avslutat.'); D.ensure(D.admin(cw, a) || (a.role === 'employee' && D.member(cw, a.id)?.role === 'employee' && j.tasks.some(t => t.assignee === a.id)), 'Jobbet är inte tilldelat dig.'); }
+    async function photoMutation(fd, fn, msg = 'Sparat') { const f = fd.get('photo'), wid = w().id; let p = null; if (f && f.size) {
+        p = { id: D.uid(), name: f.name };
+        await S.put(wid, p.id, f);
+    } try {
+        D.ensure(w().id === wid, 'Arbetsplatsen har ändrats.');
+        formCommit((cw, a, cs) => fn(cw, a, cs, p), msg);
+    }
+    catch (e) {
+        if (p)
+            await S.remove(wid, p.id).catch(() => { });
+        throw e;
+    } }
+    function newJob() { showModal('Registrera nytt jobb', `<p class="muted small" style="margin-bottom:13px">Börja med registreringsnummer och en kort beskrivning. Resten kan fyllas i senare.</p>${fields([field('Registreringsnummer', input('reg', '', 'text', 'required maxlength="24" autofocus')), field('Bilmodell (valfritt)', input('car')), colorPicker(), field('Vad ska göras?', textArea('description', '', 'required maxlength="1000"'), true), field('Lämnas ut', input('due', D.day(3), 'date', 'required')), field('Kund (valfritt)', input('customer')), field('Foto (valfritt)', files(), true)])}`, async (fd) => { let id; await photoMutation(fd, (cw, a, cs, p) => { const j = D.createJob(cw, a, Object.fromEntries(fd)); id = j.id; if (p)
+        j.photos.push(p); }, 'Jobbet är registrerat som utkast.'); openJob(id); }, 'Skapa jobb'); }
+    function editJob(j) { showModal('Redigera jobbet', fields([field('Registreringsnummer', input('reg', j.reg, 'text', 'required')), field('Bilmodell', input('car', j.car, 'text', 'required')), colorPicker(j.carColor), field('Kund', input('customer', j.customer)), field('Kontakt', input('contact', j.contact)), field('Beskrivning', textArea('description', j.description, 'required'), true), field('Ansvarig', select('ownerId', members(), j.ownerId)), field('Lämnas ut', input('due', j.due, 'date', 'required'))]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x), 'Jobbet är avslutat.'); D.ensure(formValue(fd, 'reg') && formValue(fd, 'description'), 'Ange regnummer och beskrivning.'); const old = x.due, before = { reg: x.reg, car: x.car, description: x.description }; for (const k of ['reg', 'car', 'customer', 'contact', 'description', 'ownerId', 'due'])
+        x[k] = formValue(fd, k); x.reg = x.reg.toUpperCase(); x.carColor = D.carColor(fd.get('carColor')); D.ensure(D.member(cw, x.ownerId), 'Ogiltig ansvarig.'); D.note(cw, x, a, 'Jobbet uppdaterat' + (old !== x.due ? ' · utlämning ' + old + ' → ' + x.due : '')); const changes = [before.reg !== x.reg || before.car !== x.car ? `Bilen är nu ${x.car} ${x.reg}` : '', before.description !== x.description ? `Ny beskrivning: ${x.description}` : '', old !== x.due ? `Lämnas ut ${D.relDay(x.due)} i stället för ${D.relDay(old)}` : ''].filter(Boolean); if (changes.length)
+        D.jobChanged(cw, a, x, changes.join('. ') + '.'); })); }
+    function addTask(j, sid, pre = {}) { const supp = j.supplements.find(s => s.id === sid), area = areas().find(([id]) => id !== 'core')?.[0] || 'core'; showModal(supp ? 'Bedöm tilläggsskada' : 'Lägg till arbetsmoment', `<p class="small muted" style="margin-bottom:12px">${supp ? 'Tillägget får egna klartecken och startas inte automatiskt.' : 'Nytt arbete kräver egna dokumenterade klartecken.'}</p>${fields([field('Arbetsområde', select('area', areas(), area)), field('Använd momentmall', select('template', [['', 'Välj mall (valfritt)'], ...(w().templates[area] || D.MODULES[area].templates).map(x => [x, x])], '', 'data-list')), field('Omfattning / arbetsmoment', input('name', supp ? 'Tillägg: ' + supp.text : '', 'text', 'required maxlength="180"'), true), field('Typ', select('kind', [['repair', 'Reparation / service'], ['prep', 'Separat beställd bedömning']], 'repair')), field('Betalare', select('payer', [['private', 'Kund'], ...(j.case && w().modules.includes('insurance') ? [['insurance', 'Försäkringsbolag']] : [])], j.case ? 'insurance' : 'private')), field('Ansvarig', select('assignee', members(), pre.assignee || j.tasks.at(-1)?.assignee || j.ownerId)), field('Resurs', select('resource', [['', 'Ingen resurs'], ...w().resources.filter(r => r.area === area).map(r => [r.id, r.name])], '')), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), field('Starttid', input('time', '08:00', 'time', 'required')), field('Beräknade minuter', input('minutes', 60, 'number', 'min="1" max="720" required')), field('Inväntar moment', select('dependency', [['', 'Inget'], ...j.tasks.map(t => [t.id, t.name])], ''))])}<div class="notice info">${ic('lock', 'sm')} Förberedande bedömning ska vara ett verkligt separat uppdrag med egen beställnings- och prisgrund.</div>`, fd => formCommit((cw, a) => { const data = Object.fromEntries(fd); data.deps = data.dependency ? [data.dependency] : []; if (sid)
+        D.convertSupplement(cw, a, j.id, sid, data);
+    else
+        D.addTask(cw, a, j.id, data); }, 'Moment skapat – inväntar klartecken.')); }
+    /* V3 Registrera svar (bild 2): one question about what is missing, nothing preselected, the outcome shown before saving. */
+    let answerContext = null;
+    function quickAnswer(j, tid = '', type = '') {
+        const list = D.concerns(w(), j).filter(x => x.answer);
+        const item = list.find(x => x.tid === tid && (!type || x.type === type)) || list.find(x => tid && x.answer.parts.some(p => p.tid === tid)) || (!tid ? list[0] : null);
+        if (!item)
+            return decision(j, tid);
+        const a = item.answer, today = D.day(), insurer = item.answerer ? item.answerer === 'insurance' : D.waitInfo(w(), j, getTask(j, item.tid))?.answerer === 'insurance';
+        answerContext = { jobId: j.id, answer: a };
+        const choice = (value, label) => `<label class="answer-choice"><input type="radio" name="decision" value="${value}" required><span>${esc(label)}</span></label>`;
+        const channel = c => `<label class="chip-choice"><input type="radio" name="channel" value="${c}" required><span>${c}</span></label>`;
+        const body = `<fieldset class="answer-question"><legend><span class="answer-title">${esc(a.question)}</span></legend><div class="answer-choices">${choice('yes', 'Ja')}${choice('pending', 'Inte än')}${choice('no', `Nej, ${a.by} avböjer`)}</div></fieldset>
+            <fieldset class="answer-how"><legend>Hur fick du svaret?</legend><div class="chip-row">${['Telefon', 'Mejl', 'Sms', 'På plats'].map(channel).join('')}</div></fieldset>
+            ${a.payment ? `<div class="answer-terms" hidden>${field('Vem betalar och vilka villkor gäller?', textArea('terms', '', 'maxlength="500"'), true, 'Måste fyllas i när svaret är ja.')}${insurer && j.case ? field('Beviljat belopp i kronor (valfritt)', input('granted', '', 'number', 'min="0" inputmode="numeric"'), true) : ''}</div>` : ''}
+            <div class="answer-extra"><div class="answer-line"><span>Svaret kom <strong class="answer-date-text">idag</strong></span><button type="button" class="linkbtn" data-reveal="answer-date" aria-label="Ändra datum för svaret">Ändra</button></div><div class="answer-date" hidden>${field('Datum för svaret', input('date', today, 'date', `required max="${today}"`))}</div>
+            <div class="answer-line"><span>Anteckning (valfritt)</span><button type="button" class="linkbtn" data-reveal="answer-note" aria-label="Lägg till anteckning">Lägg till</button></div><div class="answer-note" hidden>${field('Anteckning', textArea('note', '', 'maxlength="500"'), true)}</div></div>
+            <div class="answer-preview" aria-live="polite"></div>`;
+        const foot = `<div class="answer-foot"><button type="submit" class="btn primary">Spara svar</button>${btn('Registrera ett annat besked', 'decision', { id: j.id, tid: item.tid, class: 'linkbtn' })}</div>`;
+        showModal('', body, fd => formCommit((cw, actorNow) => D.applyAnswer(cw, actorNow, j.id, a, { decision: formValue(fd, 'decision'), channel: formValue(fd, 'channel'), date: formValue(fd, 'date'), note: formValue(fd, 'note'), terms: formValue(fd, 'terms'), granted: formValue(fd, 'granted') }), 'Svaret är sparat.'), 'Spara svar', { head: vehicle(j), cls: 'quick-answer', foot });
+    }
+    const PREVIEW_ICON = { ready: 'check', waiting: 'clock', stopped: 'stop', neutral: 'clock' };
+    function updateAnswer(form) {
+        if (!answerContext || !form.classList.contains('quick-answer'))
+            return;
+        const data = { decision: form.elements.decision.value, terms: form.elements.terms?.value || '', granted: form.elements.granted?.value || '' };
+        const terms = form.querySelector('.answer-terms');
+        if (terms)
+            terms.hidden = data.decision !== 'yes';
+        const date = form.elements.date.value;
+        form.querySelector('.answer-date-text').textContent = date === D.day() ? 'idag' : date ? D.relDay(date) : 'okänt datum';
+        let out = null;
+        try {
+            out = D.answerOutcome(w(), answerContext.jobId, answerContext.answer, data);
+        }
+        catch {
+            out = null;
+        }
+        form.querySelector('.answer-preview').innerHTML = out ? `<div class="preview preview-${out.tone}">${ic(PREVIEW_ICON[out.tone])}<span>${esc(out.text)}</span></div>` : '';
+    }
+    function decision(j, tid = '') { const ts = activeTasks(j); if (!ts.length)
+        throw Error('Det finns inga öppna moment.'); const selected = ts.find(t => t.id === tid); showModal('Registrera ett annat besked', `<p class="why" style="margin-bottom:12px">${esc(j.car)}, ${esc(j.reg)}. Registrera bara svar som faktiskt har kommit. Välj flera delar bara om samma svar gäller dem.</p><div class="field" style="margin-bottom:12px">Vilka moment gäller svaret?<div class="checkbox-list">${ts.map(t => check('tasks', t.id, `${t.name}, ${t.payer === 'insurance' ? 'försäkringen betalar' : 'kunden betalar'}`, tid ? t.id === tid : ts.length === 1)).join('')}</div></div><div class="field" style="margin-bottom:12px">Vad gäller svaret?<div class="checkbox-list">${['action', 'payment', 'order'].filter(k => !selected || D.necessary(selected).includes(k)).map(k => check('keys', k, ({ action: 'Åtgärd, att arbetet får göras', payment: 'Betalning och pris', order: 'Beställning' })[k])).join('')}</div></div>${fields([field('Svar', select('decision', [['', 'Välj svar'], ['yes', 'Ja'], ['pending', 'Inte än, eller ja med villkor'], ['no', 'Nej'], ['withdrawn', 'Tog tillbaka ett tidigare ja']], '', 'required')), field('Datum för svaret', input('date', D.day(), 'date', `required max="${D.day()}"`)), field('Vem svarade?', input('source', '', 'text', 'required')), field('Hur kom svaret?', input('ref', '', 'text', 'required'), false, 'Till exempel telefon, mejl eller kalkyl.'), field('Vem betalar och vilka villkor gäller?', textArea('terms', ''), true, 'Måste fyllas i när betalning eller pris bekräftas.'), ...(j.case ? [field('Totalt beviljat belopp i kronor (valfritt)', input('granted', '', 'number', 'min="0"'), false, 'Lämna tomt om beloppet inte har ändrats.')] : []), field('Nästa uppföljning', input('followup', D.day(1), 'date', 'required'))])}<p class="why" style="margin-top:12px">Svaret gäller momentet som det ser ut nu. Ändras omfattningen behövs ett nytt svar.</p>`, fd => formCommit((cw, a) => { D.ensure(fd.get('decision'), 'Välj ett svar.'); D.recordDecision(cw, a, j.id, fd.getAll('tasks'), { ...Object.fromEntries(fd), keys: fd.getAll('keys') }); }, 'Svaret är sparat.'), 'Spara svar'); }
+    function assign(j, t, pre = {}) { showModal('Planera arbetsmoment', `<p class="small muted" style="margin-bottom:13px">${esc(j.reg)} · ${esc(t.name)}</p>${fields([field('Ansvarig', select('assignee', members(), pre.assignee || t.assignee)), field('Dag', input('date', pre.date || t.date, 'date', 'required')), field('Starttid', input('time', t.time, 'time', 'required')), field('Minuter', input('minutes', t.minutes, 'number', 'required min="1" max="720"')), field('Resurs', select('resource', [['', 'Ingen resurs'], ...w().resources.filter(r => r.area === t.area).map(r => [r.id, r.name])], t.resource), true)])}`, fd => formCommit((cw, a) => D.assign(cw, a, j.id, t.id, Object.fromEntries(fd)), 'Planeringen uppdaterad.')); }
+    function caseDialog(j) { const c = j.case || { company: '', handler: '', contact: '', number: '', date: D.day(), lastContact: D.day(), followup: D.day(1), status: 'Ej inskickat', requested: 0, granted: 0, deductible: 0, calc: '', notes: '' }; showModal('Försäkringsärende', fields([field('Försäkringsbolag', input('company', c.company, 'text', 'required')), field('Skadenummer / CAB-referens', input('number', c.number, 'text', 'required')), field('Handläggare', input('handler', c.handler)), field('Kontaktväg', input('contact', c.contact)), field('Skadedatum', input('date', c.date, 'date', 'required')), field('Kalkylreferens och version', input('calc', c.calc)), field('Begärt belopp (kr)', input('requested', c.requested, 'number', 'min="0" required')), field('Beviljat belopp (kr)', input('granted', c.granted, 'number', 'min="0" required')), field('Självrisk (kr)', input('deductible', c.deductible, 'number', 'min="0" required')), field('Kommunikationsstatus (inte klartecken)', select('status', [...new Set([c.status, 'Ej inskickat', 'Inskickat – inväntar besked', 'Komplettering begärd'])].map(s => [s, s]), c.status)), field('Senast kontakt', input('lastContact', c.lastContact, 'date', 'required')), field('Nästa uppföljning', input('followup', c.followup, 'date', 'required')), field('Villkor / anteckning', textArea('notes', c.notes), true)]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x) && cw.modules.includes('insurance'), 'Ärendet kan inte ändras.'); const next = Object.fromEntries(fd); for (const k of ['requested', 'granted', 'deductible'])
+        next[k] = Number(next[k]); D.ensure(next.company.trim() && next.number.trim(), 'Ange försäkringsbolag och skadenummer.'); if (x.case && ['company', 'number', 'calc', 'deductible'].some(k => String(next[k]) !== String(x.case[k]))) {
+        for (const t of x.tasks.filter(t => t.payer === 'insurance' && !D.finished(t))) {
+            t.version++;
+            if (t.status === 'running') {
+                t.status = 'paused';
+                t.problem = 'Ärendeunderlag ändrat – bedöm säker återstart.';
+            }
+        }
+        D.note(cw, x, a, 'Ärendeunderlag ändrat. Tidigare besked för öppna försäkringsmoment behöver omprövas.');
+    } x.case = next; D.note(cw, x, a, 'Försäkringsärendet uppdaterat. Registrera klartecken separat.'); })); }
+    function followup(j, kind) { const ins = kind === 'insurance' && j.case; showModal('Flytta uppföljning', fields([field('Nästa uppföljning', input('date', ins ? j.case.followup : j.followup, 'date', 'required')), field('Orsak', textArea('reason', '', 'required'), true)]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x) && formValue(fd, 'reason'), 'Ange orsak.'); const target = ins ? x.case : x, old = target.followup; target.followup = formValue(fd, 'date'); D.note(cw, x, a, 'Uppföljning ' + old + ' → ' + target.followup + ' · ' + formValue(fd, 'reason')); }, 'Uppföljningen är flyttad. Startspärren är oförändrad.')); }
+    function contact(j, kind) { const ins = kind === 'insurance', label = ins ? 'Försäkringskontakt' : kind === 'customer' ? 'Kundkontakt' : 'Anteckning'; showModal(label, fields([field('Datum', input('date', D.day(), 'date', `required max="${D.day()}"`)), field('Kanal', select('channel', [['Telefon', 'Telefon'], ['Mejl', 'Mejl'], ['På plats', 'På plats'], ['Anteckning', 'Anteckning']], kind === 'note' ? 'Anteckning' : 'Telefon')), field('Vad kom ni fram till?', textArea('text', '', 'required'), true), field('Nästa uppföljning', input('followup', D.day(1), 'date', 'required'))]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x) && formValue(fd, 'text'), 'Ange anteckning.'); D.note(cw, x, a, `${label} · ${formValue(fd, 'date')} · ${formValue(fd, 'channel')}: ${formValue(fd, 'text')}`); if (ins && x.case) {
+        x.case.lastContact = formValue(fd, 'date');
+        x.case.followup = formValue(fd, 'followup');
+    }
+    else
+        x.followup = formValue(fd, 'followup'); }, 'Kontakt loggad. Klartecken ändras inte.')); }
+    function reportDialog(j, tid, extra) { const a = localActor(actor(), extra); requireJobAccess(w(), a, j); const eligible = j.tasks.filter(t => !D.finished(t) && (D.admin(w(), a) || t.assignee === a.id)); showModal('Ny skada? Stoppa och fota', `<p class="small muted" style="margin-bottom:12px">${esc(j.reg)} · Rapportera avvikelsen direkt till arbetsledaren. Tillägget får inget automatiskt klartecken.</p>${fields([field('Vad har du upptäckt?', textArea('text', '', 'required maxlength="1000"'), true), field('Foto på skadan (valfritt)', files(), true), field('Pausa berört moment?', select('pauseId', [['', 'Nej, inget moment behöver pausas'], ...eligible.map(t => [t.id, t.name])], tid || ''), true)])}`, fd => photoMutation(fd, (cw, base, cs, p) => { const a = localActor(base, extra); const x = D.scopedJob(cw, j.id); D.report(cw, a, j.id, { text: formValue(fd, 'text'), pauseId: formValue(fd, 'pauseId'), photoId: p?.id }); if (p)
+        x.photos.push(p); }, 'Tillägg rapporterat. Arbetsledaren har fått nästa åtgärd i demon.'), 'Rapportera'); }
+    function photoDialog(j, extra) { showModal('Lägg till foto', `<p class="small muted" style="margin-bottom:12px">${esc(j.reg)} · Endast fiktiva demobilder. Max 6 MB.</p>${fields([field('Välj foto', files().replace(' capture="environment"', ' required capture="environment"'), true)])}`, fd => photoMutation(fd, (cw, a, cs, p) => { const x = D.scopedJob(cw, j.id), aa = localActor(a, extra); requireJobAccess(cw, aa, x); D.ensure(p, 'Välj en bild.'); x.photos.push(p); D.note(cw, x, aa, 'Foto tillagt: ' + p.name); }, 'Foto sparat lokalt.')); }
+    function priceDialog(j) { const p = j.price; showModal('Prisgrund och fakturaunderlag', `${fields([field('Prisform', select('form', [['approx', 'Ungefärligt'], ['fixed', 'Fast'], ['ceiling', 'Pristak'], ['running', 'Löpande']], p.form)), field('Avtalad prisuppgift (kr)', input('base', p.base, 'number', 'required min="0"')), field('Övermarginal (%)', input('percent', p.percent, 'number', 'required min="0" max="100"')), field('Max övermarginal (kr)', input('cap', p.cap, 'number', 'required min="0"')), field('Prognos (kr)', input('forecast', p.forecast, 'number', 'required min="0"')), field('Arbete (kr)', input('labor', j.labor, 'number', 'required min="0"')), field('Material (kr)', input('material', j.material, 'number', 'required min="0"')), field('Avtalsreferens / villkor', input('terms', p.terms, 'text', 'required')), field('Orsak vid ändrad avtalad prisgrund', textArea('reason'), true)])}<div class="notice info">${ic('warning', 'sm')} Ändrad överenskommen prisgrund kräver nya besked för öppna moment. Prognos och fakturaunderlag i sig ändrar inte klartecken.</div>`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x), 'Jobbet är avslutat.'); const next = { form: formValue(fd, 'form'), terms: formValue(fd, 'terms') }; for (const k of ['base', 'forecast', 'percent', 'cap'])
+        next[k] = Number(fd.get(k)); const changed = ['form', 'base', 'percent', 'cap', 'terms'].some(k => next[k] !== x.price[k]); if (changed) {
+        D.ensure(formValue(fd, 'reason'), 'Ange orsak till ändrad prisgrund.');
+        for (const t of x.tasks.filter(t => !D.finished(t))) {
+            t.version++;
+            if (t.status === 'running') {
+                t.status = 'paused';
+                t.problem = 'Prisgrund ändrad – bedöm säker återstart.';
+            }
+        }
+        D.note(cw, x, a, 'Avtalad prisgrund ändrad: ' + formValue(fd, 'reason') + '. Nya besked krävs för öppna moment.');
+    } x.price = next; x.labor = Number(fd.get('labor')); x.material = Number(fd.get('material')); D.note(cw, x, a, 'Prisprognos och fakturaunderlag uppdaterade.'); })); }
+    function reminderDialog(text = '', fromAssistant = false, pre = {}) { showModal('Ny påminnelse', fields([field('Vad behöver följas upp?', textArea('text', text, 'required'), true), field('Datum', input('date', pre.date || D.day(), 'date', 'required')), field('Ansvarig', select('assignee', members(), leadId())), field('Koppla till jobb (valfritt)', select('jobId', [['', 'Ingen koppling'], ...w().jobs.filter(j => !D.closed(j)).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true)]), fd => { formCommit((cw, a) => { D.requireAdmin(cw, a); const data = Object.fromEntries(fd); D.ensure(data.text.trim() && D.member(cw, data.assignee), 'Ange text och ansvarig.'); if (data.jobId)
+        D.scopedJob(cw, data.jobId); cw.reminders.push({ id: D.uid(), ...data, done: false }); }, 'Påminnelsen skapad.'); if (fromAssistant) {
+        chatSuggestion = null;
+        chat.push({ role: 'assistant', text: 'Påminnelsen är sparad i din åtgärdslista.' });
+        render();
+    } }, 'Skapa påminnelse'); }
+    function reminderAction(id) { const r = w().reminders.find(x => x.id === id); if (!r)
+        throw Error('Påminnelsen saknas.'); showModal('Hantera påminnelse', `<h3>${esc(r.text)}</h3><p class="small muted">${esc(name(r.assignee))} · ${esc(fmt(r.date))}</p>${fields([field('Åtgärd', select('action', [['done', 'Markera utförd'], ['move', 'Flytta till nytt datum']], 'done')), field('Nytt datum vid flytt', input('date', D.day(1), 'date', 'required'))])}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = cw.reminders.find(r => r.id === id); D.ensure(x, 'Påminnelsen saknas.'); if (fd.get('action') === 'done')
+        x.done = true;
+    else
+        x.date = formValue(fd, 'date'); })); }
+    function settingsDialog(act, id) { const cw = w(); if (act === 'new-workspace') {
+        showModal('Skapa arbetsplats', fields([field('Företagsnamn', input('name', '', 'text', 'required')), field('Arbetsledarens namn', shortName('person'), false, NAME_HELP), field('Verksamhetsområden', `<div class="checkbox-list">${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => check('modules', id, m.name)).join('')}</div>`, true)]), fd => { let wid; formCommit((cw, a, cs) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && formValue(fd, 'person'), 'Ange namn.'); nameFits(formValue(fd, 'person')); const next = D.createWorkspace(formValue(fd, 'name'), formValue(fd, 'person'), fd.getAll('modules')); wid = next.id; cs.workspaces.push(next); }); changeWorkspace(wid); }, 'Skapa arbetsplats');
+        return;
+    } if (act === 'profile') {
+        showModal('Företagsprofil', fields([field('Företagsnamn', input('name', cw.name, 'text', 'required')), field('Ägare', shortName('person', D.owner(cw).name), false, NAME_HELP), field('Kontakt / ort', input('contact', cw.contact), true)]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && formValue(fd, 'person'), 'Ange namn.'); nameFits(formValue(fd, 'person')); cw.name = formValue(fd, 'name'); D.owner(cw).name = formValue(fd, 'person'); cw.contact = formValue(fd, 'contact'); }));
+        return;
+    } if (act === 'new-member' || act === 'edit-member') {
+        const m = cw.members.find(x => x.id === id), boss = D.isOwner(cw, actor()), isOwnerRow = m && m.id === D.owner(cw).id, roleNow = m?.role || 'employee';
+        /* Only the owner picks the role. The owner always stays a lead. */
+        const roleField = boss && !isOwnerRow ? field('Roll', select('role', [['employee', 'Medarbetare'], ['admin', 'Arbetsledare']], roleNow)) : '';
+        const appBox = `<div class="app-choice"${roleNow === 'admin' ? ' hidden' : ''}>${check('app', 'yes', 'Har appen och får order', !m?.noApp)}<p class="small muted">Utan appen planerar du som vanligt, men personen får inga order och du väntar inte på något svar.</p></div>`;
+        const title = m ? (m.role === 'admin' ? 'Ändra arbetsledare' : 'Ändra medarbetare') : boss ? 'Lägg till person' : 'Lägg till medarbetare';
+        showModal(title, fields([field('Namn', shortName('name', m?.name || ''), true, NAME_HELP), roleField].filter(Boolean)) + (isOwnerRow || (m?.role === 'admin' && !boss) ? '' : appBox), fd => formCommit((cw, a) => { nameFits(formValue(fd, 'name')); D.saveMember(cw, a, { id: m?.id || '', name: formValue(fd, 'name'), role: roleField ? fd.get('role') : roleNow, app: fd.get('app') === 'yes' }); }));
+        return;
+    } if (act === 'edit-resource') {
+        const r = cw.resources.find(x => x.id === id);
+        if (!r) return;
+        const foot = `<div class="dialog-foot">${btn('Ta bort', 'remove-resource', { id: r.id, class: 'danger' })}<span class="foot-gap"></span>${btn('Avbryt', 'close-modal', { class: 'ghost' })}<button type="submit" class="btn primary">Spara</button></div>`;
+        showModal('Ändra resurs', fields([field('Resursnamn', shortName('name', r.name), false, NAME_HELP), field('Arbetsområde', select('area', areas(), r.area))]), fd => formCommit((cw, a) => { nameFits(formValue(fd, 'name')); D.saveResource(cw, a, { id: r.id, name: formValue(fd, 'name'), area: formValue(fd, 'area') }); }, 'Resursen är ändrad.'), 'Spara', { foot });
+        return;
+    } if (act === 'remove-resource') {
+        const r = cw.resources.find(x => x.id === id), used = D.resourceUse(cw, id).length;
+        if (!r) return;
+        if (used) {
+            showModal('Resursen används', `<p>${esc(r.name)} är planerad på ${used === 1 ? 'ett öppet moment' : used + ' öppna moment'}. Flytta momenten till en annan resurs först. Sedan kan du ta bort den.</p>`, null, '', { foot: `<div class="dialog-foot">${btn('Stäng', 'close-modal', { class: 'primary' })}</div>` });
+            return;
+        }
+        showModal('Ta bort resurs', `<p>Vill du ta bort <strong>${esc(r.name)}</strong>? Avslutade moment behåller sin historik.</p>`, () => formCommit((cw, a) => D.removeResource(cw, a, r.id), 'Resursen är borttagen.'), 'Ta bort');
+        return;
+    } if (act === 'new-resource') {
+        showModal('Lägg till resurs', fields([field('Resursnamn', shortName('name'), false, NAME_HELP), field('Arbetsområde', select('area', areas(), 'core'))]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && (fd.get('area') === 'core' || cw.modules.includes(fd.get('area'))), 'Ange giltig resurs.'); nameFits(formValue(fd, 'name')); D.saveResource(cw, a, { name: formValue(fd, 'name'), area: formValue(fd, 'area') }); }));
+        return;
+    } if (act === 'templates') {
+        showModal('Momentmallar · ' + areaName(id), fields([field('En mall per rad', textArea('templates', (cw.templates[id] || D.MODULES[id].templates).join('\n'), 'required'), true)]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); D.ensure(id === 'core' || cw.modules.includes(id), 'Området är inte aktivt.'); cw.templates[id] = formValue(fd, 'templates').split('\n').map(s => s.trim()).filter(Boolean); }));
+        return;
+    } if (act === 'defaults') {
+        showModal('Prisgrund för nya order', fields([field('Exempelgräns (%)', input('percent', cw.settings.percent, 'number', 'required min="0" max="100"')), field('Högsta övermarginal (kr)', input('cap', cw.settings.cap, 'number', 'required min="0"')), field('Avtalsreferens', input('terms', cw.settings.terms, 'text', 'required'), true)]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); cw.settings = { percent: Number(fd.get('percent')), cap: Number(fd.get('cap')), terms: formValue(fd, 'terms') }; }));
+    } }
+    async function copyText(text) { try {
+        await navigator.clipboard.writeText(text);
+        toast('Text kopierad.');
+    }
+    catch {
+        showModal('Kopiera text', field('Markera och kopiera', textArea('copy', text, 'readonly'), true), null);
+    } }
+    async function exportData() { D.requireAdmin(w(), actor()); const bundle = await S.exportWorkspace(w()); const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = 'TarTek-' + w().id + '-' + D.day() + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000); toast('Säkerhetskopia exporterad.'); }
+    function importData() { showModal('Importera säkerhetskopia', `<p class="small muted" style="margin-bottom:12px">Ersätter bara den valda arbetsplatsen. Filen måste tillhöra samma arbetsplats. Exportera nuvarande data först.</p>${field('Säkerhetskopia (.json)', '<input type="file" name="backup" accept="application/json,.json" required>', true)}${check('confirm', 'yes', 'Jag vill ersätta data i den här arbetsplatsen.')}`, async (fd) => { D.requireAdmin(w(), actor()); D.ensure(fd.get('confirm') === 'yes', 'Bekräfta ersättning av data.'); const f = fd.get('backup'); D.ensure(f && f.size && f.size <= 100 * 1024 * 1024, 'Välj en JSON-fil på högst 100 MB.'); let bundle; try {
+        bundle = JSON.parse(await f.text());
+    }
+    catch {
+        throw Error('Filen är inte en giltig JSON-säkerhetskopia.');
+    } const wid = w().id, restored = await S.importWorkspace(bundle, w()); formCommit((cw, a, cs) => { D.ensure(cw.id === wid, 'Arbetsplatsen har ändrats.'); cs.workspaces = cs.workspaces.map(x => x.id === wid ? restored : x); }, 'Arbetsplatsens säkerhetskopia importerad.'); chat = []; chatSuggestion = null; }, 'Ersätt arbetsplatsens data'); }
+    function resetData() { showModal('Återställ arbetsplats', `<p>Vill du återställa <strong>${esc(w().name)}</strong> till demodata? Ändringar i denna arbetsplats försvinner. Andra arbetsplatser påverkas inte.</p>${check('confirm', 'yes', 'Jag har exporterat det jag vill behålla.')}`, fd => { D.ensure(fd.get('confirm') === 'yes', 'Bekräfta återställning.'); formCommit((cw, a, cs) => { D.requireAdmin(cw, a); const original = TarTekSeed().workspaces.find(x => x.id === cw.id); if (original)
+        cs.workspaces = cs.workspaces.map(x => x.id === cw.id ? original : x);
+    else {
+        cw.jobs = [];
+        cw.reminders = [];
+        cw.log = [];
+    } }, 'Arbetsplatsen återställd.'); chat = []; chatSuggestion = null; }, 'Återställ'); }
+    function nextAction(id, type, tid) { const j = getJob(id); if (view !== 'job' || jobId !== id)
+        openJob(id); if (['answer', 'stopped'].includes(type))
+        quickAnswer(j, tid, type);
+    else if (['insurance', 'approval'].includes(type))
+        decision(j, tid);
+    else if (type === 'supplement') {
+        const s = j.supplements.find(x => x.status === 'new');
+        if (s)
+            addTask(j, s.id);
+    }
+    else if (type === 'invoice')
+        invoice(j);
+    else if (type === 'price')
+        priceDialog(j);
+    else if (type === 'qc')
+        qcDialog(j);
+    else if (type === 'deliver')
+        deliver(j);
+    else if (type === 'problem' && tid)
+        problemClear(j, getTask(j, tid));
+    else if (type === 'draft')
+        addTask(j);
+    else if (type === 'part') {
+        const part = j.parts.find(p => p.status !== 'received');
+        if (part)
+            partReceived(j, part.id);
+    }
+    else if (tid) {
+        document.getElementById('task-' + tid)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } }
+    function invoice(j) { showModal('Markera fakturerad', `<p style="margin-bottom:12px">${esc(j.reg)} · Ange referens till fakturan i ekonomisystemet. Detta skapar ingen faktura och betyder inte att betalning mottagits.</p>${field('Fakturareferens', input('ref', '', 'text', 'required'), true)}`, fd => formCommit((cw, a) => D.setStage(cw, a, j.id, 'invoiced', { ref: formValue(fd, 'ref') }), 'Fakturastatus uppdaterad.'), 'Markera fakturerad'); }
+    function qcDialog(j) { showModal('Kvalitetskontroll', `<p style="margin-bottom:10px">${esc(j.reg)} · Bekräfta att arbetet är kontrollerat och att bilen kan lämnas ut enligt verkstadens rutiner.</p>${check('ok', 'yes', 'Kvalitetskontroll genomförd.')}${field('Kontrollanteckning', textArea('note'), true)}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x) && x.tasks.length && x.tasks.every(t => t.status === 'done') && !x.supplements.some(s => s.status === 'new') && fd.get('ok') === 'yes', 'Slutför momenten och bekräfta kontrollen.'); x.qc = true; D.note(cw, x, a, 'Kvalitetskontroll klar. ' + formValue(fd, 'note')); }, 'Kvalitetskontroll klar.'), 'Bekräfta kontroll'); }
+    function deliver(j) { showModal('Lämna ut bilen', `<p>Bekräfta att <strong>${esc(j.reg)} · ${esc(j.car)}</strong> har lämnats ut. Jobbet blir synligt i fakturauppföljningen.</p>${check('ok', 'yes', 'Bilen är utlämnad.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta utlämningen.'); D.setStage(cw, a, j.id, 'delivered'); }, 'Bilen är utlämnad. Den ligger nu under Fakturera.'), 'Lämna ut'); }
+    function problemClear(j, t) { showModal('Problem löst', `<p style="margin-bottom:12px">${esc(t.name)} · ${esc(t.problem)}</p>${check('ok', 'yes', 'Jag har bedömt att detta hinder är löst.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta att problemet är löst.'); D.clearProblem(cw, a, j.id, t.id); }, 'Problem markerat som löst. Övriga startvillkor gäller fortfarande.')); }
+    function partReceived(j, id) { const p = j.parts.find(x => x.id === id); showModal('Registrera mottagen del', `<p>${esc(p?.name)} · ${esc(j.reg)}</p>${check('ok', 'yes', 'Delen är mottagen och kontrollerad.')}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id), p = x.parts.find(p => p.id === id); D.ensure(p && fd.get('ok') === 'yes' && !D.closed(x), 'Bekräfta mottagen del.'); p.status = 'received'; D.note(cw, x, a, 'Reservdel mottagen: ' + p.name); }, 'Reservdel mottagen.')); }
+    async function dispatch(el) {
+        const { act, id = '', tid = '', extra = '' } = el.dataset;
+        try {
+            if (act === 'notices') {
+                noticesDialog();
+                return;
+            }
+            if (act === 'notices-read') {
+                commit((cw, a) => D.readAll(cw, a));
+                render();
+                noticesDialog();
+                return;
+            }
+            if (act === 'notice-open') {
+                const n = D.inbox(w()).find(x => x.id === id);
+                if (!n)
+                    return;
+                commit((cw, a) => D.readNotice(cw, a, id));
+                render();
+                const fresh = D.inbox(w()).find(x => x.id === id);
+                if (role === 'employee' && D.orderOpen(w(), fresh))
+                    orderDialog(fresh);
+                else if (role === 'admin' && D.replyOpen(w(), fresh))
+                    replyDialog(fresh);
+                else if (fresh.jobId && w().jobs.some(j => j.id === fresh.jobId)) {
+                    closeModal();
+                    openJob(fresh.jobId);
+                }
+                else
+                    noticesDialog();
+                return;
+            }
+            if (act === 'order-write' || act === 'order-back') {
+                const f = modal.querySelector('#dialog-form'), writing = act === 'order-write', box = f.querySelector('.order-write'), area = f.querySelector('textarea[name=message]'), lead = f.querySelector('.order-from')?.textContent.replace('Order från ', '') || 'arbetsledaren';
+                box.hidden = !writing;
+                area.required = writing;
+                f.elements.mode.value = writing ? 'message' : 'ok';
+                f.querySelector('.order-ok').textContent = writing ? 'Skicka meddelande' : 'OK, uppfattat';
+                const b = f.querySelector('.order-write-btn');
+                b.dataset.act = writing ? 'order-back' : 'order-write';
+                b.textContent = writing ? 'Tillbaka' : `Skicka meddelande till ${lead}`;
+                if (writing)
+                    area.focus();
+                return;
+            }
+            if (act === 'reply-keep') {
+                const n = D.inbox(w()).find(x => x.id === id);
+                commit((cw, a) => D.handleReply(cw, a, id));
+                closeModal();
+                render();
+                toast(`Planeringen ligger kvar hos ${name(n?.from)}.`);
+                return;
+            }
+            if (act === 'reply-move' || act === 'reply-job') {
+                const n = D.inbox(w()).find(x => x.id === id), j = getJob(n.jobId), t = j.tasks.find(x => x.id === n.taskId);
+                commit((cw, a) => D.readNotice(cw, a, id));
+                closeModal();
+                if (act === 'reply-move' && t)
+                    setTimeout(() => assign(j, t));
+                else
+                    openJob(j.id);
+                return;
+            }
+            if (act === 'close-modal') {
+                closeModal();
+                return;
+            }
+            if (act === 'nav') {
+                if (extra === 'more' && view !== 'more')
+                    beforeMore = { view, jobId };
+                /* Planering in the menu always starts on today, even after scrolling to other weeks. */
+                if (extra === 'plan') {
+                    /* The board opens where you left it and then glides back to today, so you see where you came from. */
+                    const fromWeek = planWeekShown || mondayOf(planDate), fromHour = planHour;
+                    planDate = D.day();
+                    planReturn = fromWeek !== mondayOf(planDate) || (fromHour !== null && Math.abs(fromHour - 7) > .05);
+                    planWeekShown = planReturn ? fromWeek : '';
+                    planHour = planReturn ? fromHour : null;
+                }
+                setView(extra);
+                return;
+            }
+            if (act === 'split') {
+                split = !split;
+                if (view === 'more') {
+                    view = beforeMore && beforeMore.view !== 'settings' ? beforeMore.view : 'overview';
+                    jobId = beforeMore?.jobId || '';
+                    if (view === 'job' && !w().jobs.some(j => j.id === jobId))
+                        view = 'overview';
+                }
+                render();
+                return;
+            }
+            if (act === 'move-due') {
+                dueDialog(getJob(id));
+                return;
+            }
+            if (act === 'open-job') {
+                openJob(id);
+                return;
+            }
+            if (act === 'new-job') {
+                newJob();
+                return;
+            }
+            if (act === 'next-action') {
+                nextAction(id, extra, tid);
+                return;
+            }
+            if (act === 'new-reminder') {
+                reminderDialog();
+                return;
+            }
+            if (act === 'reminder-action') {
+                reminderAction(id);
+                return;
+            }
+            if (act === 'plan-date') {
+                planDate = extra;
+                planHour = null;
+                planWeekShown = mondayOf(extra);
+                render();
+                return;
+            }
+            if (act === 'plan-week') {
+                const strip = app.querySelector('.week-strip');
+                strip?.scrollBy({ left: Number(extra) * strip.clientWidth, behavior: smooth() });
+                return;
+            }
+            if (act === 'plan-early') {
+                const board = app.querySelector('.plan-scroll'), hour = app.querySelector('.plan-axis').clientWidth / 24;
+                board.scrollTo({ left: Math.max(0, Number(extra)) * hour, behavior: smooth() });
+                return;
+            }
+            if (act === 'plan-late') {
+                const board = app.querySelector('.plan-scroll'), hour = app.querySelector('.plan-axis').clientWidth / 24;
+                board.scrollTo({ left: Math.min(15, Math.max(7, Number(extra) - 9)) * hour, behavior: smooth() });
+                return;
+            }
+            if (act === 'plan-pick') {
+                planPick();
+                return;
+            }
+            if (act === 'plan-today') {
+                planDate = D.day();
+                render();
+                return;
+            }
+            if (act === 'plan-day') {
+                const d = new Date(planDate + 'T12:00:00');
+                d.setDate(d.getDate() + Number(extra));
+                planDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                render();
+                return;
+            }
+            if (act === 'assistant-open') {
+                setView('assistant');
+                if (matchMedia('(pointer: fine)').matches) setTimeout(() => app.querySelector('#chat-form input')?.focus({ preventScroll: true }));
+                return;
+            }
+            if (act === 'listen') {
+                listen();
+                return;
+            }
+            if (act === 'assistant-plan') {
+                planDate = extra || D.day();
+                planHour = null;
+                planWeekShown = '';
+                setView('plan');
+                return;
+            }
+            if (act === 'ask') {
+                ask(extra);
+                return;
+            }
+            if (act === 'assistant-confirm') {
+                if (chatSuggestion)
+                    reminderDialog(chatSuggestion.text, true, chatSuggestion);
+                return;
+            }
+            if (act === 'assistant-cancel') {
+                chatSuggestion = null;
+                render();
+                return;
+            }
+            if (['new-workspace', 'profile', 'new-member', 'edit-member', 'new-resource', 'edit-resource', 'remove-resource', 'templates', 'defaults'].includes(act)) {
+                settingsDialog(act, id);
+                return;
+            }
+            if (act === 'export') {
+                await exportData();
+                return;
+            }
+            if (act === 'import') {
+                importData();
+                return;
+            }
+            if (act === 'reset') {
+                resetData();
+                return;
+            }
+            if (act === 'job-filter') {
+                filter = QUICK[extra] ? extra : 'all';
+                render();
+                return;
+            }
+            if (act === 'person-picker') {
+                personPicker = !personPicker;
+                if (!personPicker)
+                    assigneeFilter = 'all';
+                render();
+                return;
+            }
+            if (act === 'person-filter') {
+                assigneeFilter = extra === 'all' || w().members.some(m => m.id === extra) ? extra : 'all';
+                render();
+                return;
+            }
+            const j = getJob(id), t = tid ? getTask(j, tid) : null;
+            switch (act) {
+                case 'edit-job':
+                    editJob(j);
+                    break;
+                case 'add-task':
+                    addTask(j, extra);
+                    break;
+                case 'decision':
+                    decision(j, tid);
+                    break;
+                case 'answer':
+                    quickAnswer(j, tid, extra);
+                    break;
+                case 'assign':
+                    assign(j, t);
+                    break;
+                case 'case':
+                    caseDialog(j);
+                    break;
+                case 'contact':
+                    contact(j, extra);
+                    break;
+                case 'followup':
+                    followup(j, extra);
+                    break;
+                case 'copy-followup':
+                    await copyText(`Hej,\nVi följer upp skadeärende ${j.case.number} för ${j.reg}. Kan ni återkomma med besked om aktuell åtgärd, betalningsgrund och eventuell komplettering?\nMed vänlig hälsning\n${D.owner(w()).name}, ${w().name}`);
+                    break;
+                case 'task-start':
+                    mutate((cw, a) => D.transition(cw, localActor(a, extra), id, tid, 'running'), 'Momentet startat.');
+                    break;
+                case 'task-done':
+                    mutate((cw, a) => D.transition(cw, localActor(a, extra), id, tid, 'done'), 'Momentet klart. Nästa steg är uppdaterat.');
+                    break;
+                case 'task-problem':
+                    showModal('Rapportera problem', field('Vad hindrar arbetet?', textArea('reason', '', 'required'), true), fd => formCommit((cw, a) => D.transition(cw, localActor(a, extra), id, tid, 'paused', formValue(fd, 'reason')), 'Problem rapporterat.'), 'Rapportera');
+                    break;
+                case 'clear-problem':
+                    problemClear(j, t);
+                    break;
+                case 'revise':
+                    showModal('Ändra omfattning', `${fields([field('Ny omfattning', input('name', t.name, 'text', 'required'), true), field('Orsak', textArea('reason', '', 'required'), true)])}<div class="notice">${ic('lock', 'sm')} Tidigare klartecken gäller inte den nya omfattningen.</div>`, fd => formCommit((cw, a) => D.revise(cw, a, id, tid, formValue(fd, 'name'), formValue(fd, 'reason')), 'Omfattningen ändrad. Nya besked krävs.'));
+                    break;
+                case 'report':
+                    reportDialog(j, tid, extra);
+                    break;
+                case 'photo':
+                    photoDialog(j, extra);
+                    break;
+                case 'delete-photo':
+                    showModal('Ta bort foto', '<p>Vill du ta bort fotot från jobbet?</p>', async () => { formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, id); D.ensure(!x.supplements.some(s => s.photoId === extra), 'Bilden hör till en tilläggsrapport.'); x.photos = x.photos.filter(p => p.id !== extra); D.note(cw, x, a, 'Foto borttaget.'); }, 'Foto borttaget.'); await S.remove(w().id, extra).catch(() => { }); }, 'Ta bort foto');
+                    break;
+                case 'price':
+                    priceDialog(j);
+                    break;
+                case 'part':
+                    showModal('Registrera reservdel', fields([field('Reservdel', input('name', '', 'text', 'required')), field('Berört moment', select('taskId', activeTasks(j).map(t => [t.id, t.name]), '')), field('Status', select('status', [['waiting', 'Väntar'], ['ordered', 'Beställd'], ['received', 'Mottagen']], 'ordered'))]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, id), p = Object.fromEntries(fd), t = D.scopedTask(x, p.taskId); D.ensure(!D.closed(x) && !D.finished(t) && p.name.trim(), 'Välj öppet moment och reservdel.'); x.parts.push({ id: D.uid(), ...p }); if (t.status === 'running' && p.status !== 'received') {
+                        t.status = 'paused';
+                        t.problem = 'Reservdel saknas – bedöm återstart.';
+                    } D.note(cw, x, a, 'Reservdel registrerad: ' + p.name); }));
+                    break;
+                case 'part-received':
+                    partReceived(j, extra);
+                    break;
+                case 'qc':
+                    qcDialog(j);
+                    break;
+                case 'deliver':
+                    deliver(j);
+                    break;
+                case 'invoice':
+                    invoice(j);
+                    break;
+                case 'close-job':
+                    showModal('Avsluta utan full reparation', `<p style="margin-bottom:12px">Öppna reparationsmoment avbryts. Redan utfört arbete och historik bevaras. Hantera eventuella återstående ekonomiska eller säkerhetsmässiga frågor utanför demon.</p>${field('Orsak till avslut', textArea('reason', '', 'required'), true)}`, fd => formCommit((cw, a) => D.setStage(cw, a, id, 'closed', { reason: formValue(fd, 'reason') }), 'Jobbet är avslutat.'), 'Avsluta jobb');
+                    break;
+                default: throw Error('Åtgärden är inte tillgänglig.');
+            }
+        }
+        catch (e) {
+            toast(e.message, true);
+        }
+    }
+    function renderComponents() {
+        const demo = state.workspaces[0];
+        const job = id => D.scopedJob(demo, id);
+        const statuses = [
+            ['bmw', 'Alla klartecken finns. Delar, person och plats är lediga.'],
+            ['kia', 'Någon arbetar på bilen nu.'],
+            ['audi', 'Ett svar, en del eller en person saknas. Skriv alltid vilket.'],
+            ['ford', 'Ett svar har blivit nej, eller någon har anmält ett problem.'],
+            ['toyota', 'Inget arbete kvar.'],
+            ['hyundai', 'Arbetsordern är inte färdig.'],
+        ];
+        const approvals = [['bmw', 'b-body'], ['bmw', 'b-paint'], ['vw', 'vw-extra']];
+        const colors = [
+            ['Marin', '--nav', '#13303D'], ['Persika', '--orange', '#FFB066'], ['Text', '--ink', '#14262F'],
+            ['Förklaring', '--muted', '#3D4E58'], ['Bakgrund', '--paper', '#EDEAE3'], ['Linje', '--line', '#D5DEDE'],
+        ];
+        document.title = 'Komponenter – TarTek';
+        document.body.classList.add('components-page');
+        app.innerHTML = `<main class="components-sheet">
+            <header class="components-header"><h1>Komponenter</h1><a href="?">Öppna demon ${ic('arrow', 'sm')}</a></header>
+            <section aria-labelledby="sample-status">
+                <h2 id="sample-status">Status. Samma ord i alla vyer</h2>
+                <dl class="component-rows component-status">
+                    ${statuses.map(([id, description]) => `<div><dt>${statusBadge(D.displayStatus(demo, job(id)))}</dt><dd>${esc(description)}</dd></div>`).join('')}
+                </dl>
+            </section>
+            <section aria-labelledby="sample-approvals">
+                <h2 id="sample-approvals">Tre klartecken per moment</h2>
+                <div class="component-approvals">${approvals.map(([id, task]) => approvalsMini(D.scopedTask(job(id), task), true)).join('')}</div>
+            </section>
+            <section aria-labelledby="sample-vehicle">
+                <h2 id="sample-vehicle">Bilen. Färg, modell, regnummer</h2>
+                <div class="component-examples">${vehicle(job('toyota'))}${vehicle(job('bmw'))}</div>
+                <div class="component-vehicle">${vehicle(job('vw'), 'card')}</div>
+            </section>
+            <section aria-labelledby="sample-color">
+                <h2 id="sample-color">Bilens färg. Väljs i Nytt jobb</h2>
+                ${colorPicker('', 'sample-color')}
+            </section>
+            <section aria-labelledby="sample-button">
+                <h2 id="sample-button">Knappar</h2>
+                <div class="component-examples">
+                    <span class="btn accent component-start">${ic('play', 'sm')} Starta jobbet</span>
+                    <span class="btn primary">Spara svar</span>
+                    <span class="btn">${ic('phone', 'sm')} Ring Johan</span>
+                    <span class="btn ghost">Ändra</span>
+                </div>
+            </section>
+            <section aria-labelledby="sample-text">
+                <h2 id="sample-text">Text. Inter</h2>
+                <dl class="component-rows component-type">
+                    <div><dt class="component-title">Sidrubrik</dt><dd>30 px, fet</dd></div>
+                    <div><dt class="vehicle-model">Bilens namn</dt><dd>19 px i listor, 29–34 px överst, fet</dd></div>
+                    <div><dt class="component-action">Vad som ska göras</dt><dd>18 px i listor, 21–24 px överst</dd></div>
+                    <div><dt>Brödtext</dt><dd>17 px</dd></div>
+                    <div><dt class="small muted">Förklaring</dt><dd>16 px</dd></div>
+                </dl>
+            </section>
+            <section aria-labelledby="sample-palette">
+                <h2 id="sample-palette">Färger</h2>
+                <dl class="component-palette">${colors.map(([label, variable, hex]) => `<div><dt><span style="background:var(${variable})"></span>${label}</dt><dd>${hex}</dd></div>`).join('')}</dl>
+            </section>
+        </main>`;
+    }
+
+    if (showComponents) {
+        renderComponents();
+        return;
+    }
+    document.addEventListener('click', e => { const el = e.target.closest('[data-act]');
+        for (const m of document.querySelectorAll('details.more-menu[open]'))
+            if (!m.contains(e.target) || (el && m.contains(el)))
+                m.open = false;
+        const reveal = e.target.closest('[data-reveal]');
+        if (reveal) {
+            const box = reveal.closest('form')?.querySelector('.' + reveal.dataset.reveal);
+            if (box) {
+                box.hidden = false;
+                reveal.hidden = true;
+                box.querySelector('input, textarea')?.focus();
+            }
+            return;
+        }
+        if (el && !el.disabled) {
+        e.preventDefault();
+        dispatch(el);
+    } });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape')
+        for (const m of document.querySelectorAll('details.more-menu[open]')) {
+            m.open = false;
+            m.querySelector('summary')?.focus();
+        } });
+    document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-act]')) {
+        e.preventDefault();
+        dispatch(e.target);
+    } });
+    document.addEventListener('input', e => { if (e.target.id === 'job-search') {
+        query = e.target.value;
+        const results = document.querySelector('#job-results');
+        if (results)
+            results.innerHTML = jobRows();
+    } if (e.target.form?.classList.contains('quick-answer'))
+        updateAnswer(e.target.form); });
+    document.addEventListener('change', e => { const x = e.target; if (x.name === 'role' && x.form?.querySelector('.app-choice'))
+        x.form.querySelector('.app-choice').hidden = x.value === 'admin';
+    if (x.form?.classList.contains('quick-answer'))
+        updateAnswer(x.form); switch (x.dataset.change) {
+        case 'workspace':
+            changeWorkspace(x.value);
+            return;
+        case 'role':
+            changeRole(x.value);
+            return;
+        case 'preview':
+            previewEmployee = x.value;
+            render();
+            return;
+        case 'filter':
+            filter = x.value;
+            render();
+            return;
+        case 'assignee-filter':
+            assigneeFilter = x.value;
+            render();
+            return;
+        case 'plan-date':
+            if (x.value)
+                planDate = x.value;
+            render();
+            return;
+        case 'module':
+            mutate((cw, a) => D.toggleModule(cw, a, x.dataset.extra, x.checked), 'Verksamhetsområden uppdaterade.');
+            render();
+            return;
+    } if (x.closest('#dialog-form') && x.name === 'area') {
+        const f = x.form;
+        if (f.elements.template) {
+            const ar = x.value;
+            refill(f, 'template', [['', 'Välj mall (valfritt)'], ...(w().templates[ar] || D.MODULES[ar].templates).map(n => [n, n])]);
+            refill(f, 'resource', [['', 'Ingen resurs'], ...w().resources.filter(r => r.area === ar).map(r => [r.id, r.name])]);
+        }
+    } if (x.closest('#dialog-form') && x.name === 'template' && x.value)
+        x.form.elements.name.value = x.value; });
+    document.addEventListener('submit', async (e) => { if (e.target.id === 'chat-form') {
+        e.preventDefault();
+        ask(new FormData(e.target).get('question'));
+        return;
+    } if (e.target.id !== 'dialog-form')
+        return; e.preventDefault(); if (!modalHandler)
+        return; const form = e.target, error = form.querySelector('.form-error'), submit = form.querySelector('button[type=submit]'); error.classList.remove('show'); submit.disabled = true; const handler = modalHandler; try {
+        await handler(new FormData(form));
+        closeModal();
+    }
+    catch (err) {
+        error.textContent = err.message;
+        error.classList.add('show');
+        error.scrollIntoView({ block: 'nearest' });
+    }
+    finally {
+        submit.disabled = false;
+    } });
+    modal.addEventListener('close', () => { if (recog) { recog.abort(); recog = null; } modalHandler = null; modalLocked = false; setTimeout(noticeCheck); });
+    modal.addEventListener('cancel', e => { if (modalLocked) e.preventDefault(); });
+    document.addEventListener('toggle', e => { if (e.target.matches?.('details[data-fold]'))
+        folds[e.target.dataset.fold] = e.target.open; }, true);
+    if (typeof matchMedia === 'function')
+        matchMedia('(max-width: 820px)').addEventListener?.('change', () => { if (view === 'overview' && !modal.open)
+            render(); });
+    try {
+        if (!S.read())
+            S.save(state);
+    }
+    catch {
+        S.useMemory('Webbläsaren tillåter inte lokal lagring. Du kan prova demon, men ändringar sparas inte mellan besök.');
+    }
+    render();
+})();

@@ -1,0 +1,838 @@
+/* TarTek: shared domain rules. No company-specific names or demo data here. */
+(function (root) {
+    'use strict';
+    const MODULES = Object.freeze({ core: { name: 'Grundplattform', templates: ['Allmänt arbete'] }, tyres: { name: 'Däck', templates: ['Hjulskifte', 'Däckreparation', 'Balansering'] }, mechanic: { name: 'Mekanik', templates: ['Felsökning', 'Service', 'Återmontering'] }, body: { name: 'Kaross', templates: ['Riktning', 'Plåtarbete', 'Skadebedömning'] }, paint: { name: 'Lackering', templates: ['Lackförberedelse', 'Lackering'] }, insurance: { name: 'Försäkringshantering', templates: [] } });
+    const LABEL = { action: 'Åtgärd', payment: 'Betalning', order: 'Beställning' };
+    const CAR_COLORS = Object.freeze({
+        white: ['Vit', '#FFFFFF'], silver: ['Silver', '#BCC3C7'], gray: ['Grå', '#6D767B'],
+        black: ['Svart', '#15181A'], blue: ['Blå', '#1F5FA8'], red: ['Röd', '#B3201F'],
+        green: ['Grön', '#2E6B47'], brown: ['Brun', '#6B4A33'], beige: ['Beige', '#D9C7A3'],
+        yellow: ['Gul', '#F2C230'],
+    });
+    const carColor = value => Object.hasOwn(CAR_COLORS, value) ? value : '';
+    const uid = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
+    const day = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const now = () => new Date().toISOString();
+    const closed = j => ['delivered', 'invoiced', 'closed'].includes(j.stage);
+    const finished = t => ['done', 'cancelled'].includes(t.status);
+    const admin = (w, actor) => actor?.role === 'admin' && w.members.some(m => m.id === actor.id && m.role === 'admin');
+    /* The owner is a workshop lead who cannot be made a worker. Only the owner adds or changes other leads. */
+    const owner = w => w.members.find(m => m.owner && m.role === 'admin') || w.members.find(m => m.role === 'admin');
+    const leads = w => w.members.filter(m => m.role === 'admin');
+    const isOwner = (w, a) => admin(w, a) && owner(w)?.id === a.id;
+    const requireAdmin = (w, a) => { if (!admin(w, a))
+        throw Error('Endast en arbetsledare får göra detta.'); };
+    const requireOwner = (w, a) => { if (!isOwner(w, a))
+        throw Error('Endast ägaren får lägga till eller ändra arbetsledare.'); };
+    const scopedJob = (w, id) => { const j = w.jobs.find(j => j.id === id); if (!j)
+        throw Error('Jobbet finns inte i den här arbetsplatsen.'); return j; };
+    const scopedTask = (j, id) => { const t = j.tasks.find(t => t.id === id); if (!t)
+        throw Error('Momentet hör inte till arbetsordern.'); return t; };
+    const member = (w, id) => w.members.find(m => m.id === id);
+    const ensure = (condition, message) => { if (!condition)
+        throw Error(message); };
+    const note = (w, j, a, text) => { j.history.unshift({ at: now(), actor: member(w, a.id)?.name || 'Arbetsledare', text }); };
+    const taskName = (j, id) => j.tasks.find(t => t.id === id)?.name || 'Tidigare moment';
+    const necessary = t => t.payer === 'insurance' ? ['action', 'payment', 'order'] : ['payment', 'order'];
+    const approved = (t, key) => { const a = t.approvals[key]; return !!(a && a.version === t.version && a.decision === 'yes' && a.source?.trim() && a.ref?.trim() && a.date && a.date <= day() && (key !== 'payment' || a.terms?.trim())); };
+    const hasRejection = t => necessary(t).some(k => t.approvals[k]?.version === t.version && ['no', 'withdrawn'].includes(t.approvals[k].decision));
+    function approval(w, j, t) {
+        if (j.stage === 'closed' || t.status === 'cancelled')
+            return { code: 'no', reason: 'Uppdraget är avslutat.' };
+        if (t.area !== 'core' && !w.modules.includes(t.area))
+            return { code: 'wait', reason: 'Arbetsområdet är inte aktivt.' };
+        if (t.payer === 'insurance' && !w.modules.includes('insurance'))
+            return { code: 'wait', reason: 'Försäkringshantering är inte aktiv.' };
+        if (hasRejection(t))
+            return { code: 'no', reason: 'Besked har avslagits eller återtagits.' };
+        const missing = necessary(t).filter(k => !approved(t, k));
+        return missing.length ? { code: 'wait', reason: missing.map(k => LABEL[k]).join(', ') + ' saknar klartecken.', missing } : { code: 'go', reason: 'Dokumenterade klartecken finns.' };
+    }
+    function readiness(w, j, t) {
+        const a = approval(w, j, t);
+        if (a.code !== 'go')
+            return { ...a, ready: false };
+        if (closed(j))
+            return { ...a, ready: false, reason: 'Jobbet är avslutat.' };
+        if (j.stage === 'draft')
+            return { ...a, ready: false, reason: 'Arbetsordern behöver kompletteras.' };
+        if (t.status === 'done' || t.status === 'cancelled')
+            return { ...a, ready: false, reason: 'Momentet är avslutat.' };
+        const dep = t.deps.find(id => j.tasks.find(x => x.id === id)?.status !== 'done');
+        if (dep)
+            return { ...a, ready: false, reason: 'Inväntar ' + taskName(j, dep) + '.' };
+        if (t.problem)
+            return { ...a, ready: false, reason: t.problem };
+        const part = j.parts.find(p => p.status !== 'received' && p.taskId === t.id);
+        if (part)
+            return { ...a, ready: false, reason: 'Inväntar ' + part.name + '.' };
+        if (t.resource && w.jobs.some(x => x.id !== j.id ? x.tasks.some(y => y.resource === t.resource && y.status === 'running') : x.tasks.some(y => y.id !== t.id && y.resource === t.resource && y.status === 'running')))
+            return { ...a, ready: false, reason: 'Resursen används just nu.' };
+        if (w.jobs.some(x => x.tasks.some(y => y.id !== t.id && y.assignee === t.assignee && y.status === 'running')))
+            return { ...a, ready: false, reason: 'Medarbetaren har ett annat pågående moment.' };
+        return { ...a, ready: true, reason: 'Startklar' };
+    }
+    const DISPLAY_STATUS = {
+        stopped: { label: 'Stoppad', icon: 'stop' },
+        running: { label: 'Pågår', icon: 'tool' },
+        ready: { label: 'Kan startas', icon: 'play' },
+        waiting: { label: 'Väntar', icon: 'clock' },
+        done: { label: 'Klar', icon: 'check' },
+        draft: { label: 'Utkast', icon: 'edit' },
+    };
+    function displayStatus(w, j, t) {
+        function status(code, reason = '') {
+            return { code, ...DISPLAY_STATUS[code], reason };
+        }
+        if (j.stage === 'closed' || t?.status === 'cancelled')
+            return null;
+        if (j.stage === 'draft')
+            return status('draft', 'Jobbet behöver kompletteras.');
+        if (closed(j) || t?.status === 'done')
+            return status('done');
+        if (!t) {
+            const moments = j.tasks.filter(x => !finished(x))
+                .map(task => ({ ...displayStatus(w, j, task), task }));
+            const current = Object.keys(DISPLAY_STATUS)
+                .map(code => moments.find(x => x.code === code)).find(Boolean);
+            if (!current)
+                return j.tasks.length ? status('done') : status('draft', 'Lägg till ett moment.');
+            const waiting = moments.find(x => x.code === 'waiting' && x.task !== current.task);
+            return { ...current, waiting: waiting ? `${waiting.task.name}: ${waiting.reason}` : '' };
+        }
+        if (hasRejection(t))
+            return status('stopped', t.payer === 'insurance' ? 'Försäkringen eller beställaren har ändrat sitt besked.' : 'Beställaren har sagt nej eller tagit tillbaka sitt svar.');
+        if (t.problem)
+            return status('stopped', t.problem);
+        if (t.status === 'running')
+            return status('running');
+        const result = readiness(w, j, t);
+        if (result.ready)
+            return status('ready');
+        if (result.missing?.includes('order'))
+            return status('waiting', `Väntar på beställning från ${j.customer || 'kunden'}.`);
+        if (result.missing?.includes('payment'))
+            return status('waiting', t.payer === 'insurance' ? 'Väntar på svar om betalning från försäkringen.' : 'Väntar på besked om pris och betalning från kunden.');
+        if (result.missing?.includes('action'))
+            return status('waiting', 'Väntar på svar om arbetet från försäkringen.');
+        return status('waiting', result.reason);
+    }
+    function permitted(w, a, t) { return admin(w, a) || (a?.role === 'employee' && member(w, a.id)?.role === 'employee' && t.assignee === a.id); }
+    function transition(w, a, jid, tid, to, reason = '') {
+        const j = scopedJob(w, jid), t = scopedTask(j, tid);
+        ensure(permitted(w, a, t), 'Momentet är inte tilldelat dig.');
+        ensure(!closed(j), 'Jobbet är avslutat.');
+        if (to === 'running') {
+            ensure(['waiting', 'paused'].includes(t.status), 'Momentet kan inte startas från detta läge.');
+            const r = readiness(w, j, t);
+            ensure(r.ready, r.reason);
+            t.status = 'running';
+            t.started = now();
+        }
+        else if (to === 'done') {
+            ensure(t.status === 'running', 'Momentet måste först startas.');
+            const r = readiness(w, j, t);
+            ensure(r.ready, r.reason);
+            t.status = 'done';
+            t.problem = '';
+            t.doneAt = now();
+            if (t.started)
+                t.loggedMinutes = (t.loggedMinutes || 0) + Math.max(1, Math.round((Date.now() - Date.parse(t.started)) / 60000));
+        }
+        else if (to === 'paused') {
+            ensure(!finished(t), 'Momentet är avslutat.');
+            ensure(reason.trim(), 'Beskriv vad som hindrar arbetet.');
+            t.status = 'paused';
+            t.problem = reason.trim();
+        }
+        else
+            throw Error('Ogiltig statusändring.');
+        note(w, j, a, `${t.name}: ${to === 'running' ? 'startad' : to === 'done' ? 'klar' : 'pausad – ' + reason}`);
+        if (to === 'paused')
+            toLead(w, a, j, 'event', `Problem anmält av ${member(w, a.id)?.name || 'medarbetare'}`, `${t.name}: ${reason.trim()}`, { taskId: t.id });
+        return j;
+    }
+    function makeTask(w, input) {
+        ensure(input.name?.trim(), 'Ange ett arbetsmoment.');
+        ensure(input.area === 'core' || (w.modules.includes(input.area) && input.area !== 'insurance'), 'Arbetsområdet är inte aktivt.');
+        ensure(['private', 'insurance'].includes(input.payer), 'Välj betalare.');
+        ensure(input.payer !== 'insurance' || w.modules.includes('insurance'), 'Aktivera försäkringshantering först.');
+        ensure(member(w, input.assignee), 'Välj en ansvarig medarbetare.');
+        ensure(Number.isFinite(Number(input.minutes || 60)) && Number(input.minutes || 60) > 0 && Number(input.minutes || 60) <= 720, 'Ange giltig tidsåtgång.');
+        ensure(!input.resource || w.resources.some(r => r.id === input.resource && r.area === input.area), 'Ogiltig resurs.');
+        return { id: uid(), name: input.name.trim(), area: input.area, kind: input.kind === 'prep' ? 'prep' : 'repair', payer: input.payer, version: 1, approvals: {}, status: 'waiting', assignee: input.assignee, date: input.date || day(), time: input.time || '08:00', minutes: Number(input.minutes) || 60, resource: input.resource || '', deps: input.deps || [], problem: '', loggedMinutes: 0 };
+    }
+    function addTask(w, a, jid, input) { requireAdmin(w, a); const j = scopedJob(w, jid); ensure(!closed(j), 'Jobbet är avslutat.'); ensure((input.deps || []).every(id => j.tasks.some(t => t.id === id)), 'Ogiltigt beroende.'); ensure(input.payer !== 'insurance' || j.case, 'Registrera ett försäkringsärende på arbetsordern först.'); const t = makeTask(w, input); j.tasks.push(t); if (j.stage === 'draft')
+        j.stage = 'arrived'; j.qc = false; note(w, j, a, 'Nytt moment: ' + t.name + ' (inväntar egna besked).'); order(w, a, j, t.assignee, t.id, 'Nytt moment', `${t.name}.`); return t; }
+    function recordDecision(w, a, jid, tids, data) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid);
+        ensure(!closed(j), 'Jobbet är avslutat.');
+        ensure(tids.length > 0, 'Välj vilka moment beskedet gäller.');
+        ensure(data.ref?.trim() && data.source?.trim() && data.date, 'Ange källa, referens och datum.');
+        ensure(data.date <= day(), 'Beskedets datum får inte ligga i framtiden.');
+        ensure(['yes', 'no', 'withdrawn', 'pending'].includes(data.decision), 'Ogiltigt besked.');
+        ensure(data.keys.length > 0 && data.keys.every(k => Object.hasOwn(LABEL, k)), 'Välj beskedstyp.');
+        ensure(!data.keys.includes('payment') || data.decision !== 'yes' || data.terms?.trim(), 'Ange bekräftad betalnings- och prisgrund.');
+        const ts = tids.map(id => scopedTask(j, id));
+        ensure(ts.every(t => !finished(t)), 'Beskedet måste gälla ett öppet moment.');
+        ensure(data.keys.every(k => ts.some(t => necessary(t).includes(k))), 'Vald beskedstyp gäller inte något av momenten.');
+        for (const t of ts) {
+            for (const k of data.keys) {
+                if (!necessary(t).includes(k))
+                    continue;
+                const previous = t.approvals[k];
+                t.approvals[k] = { version: t.version, decision: data.decision, ref: data.ref.trim(), source: data.source.trim(), date: data.date, terms: data.terms || '', registered: now(), actor: a.id };
+                note(w, j, a, `${t.name} · ${LABEL[k]}: ${previous?.decision || 'saknas'} → ${data.decision} · ${data.source} · ${data.ref}${data.terms ? ' · ' + data.terms : ''}`);
+            }
+            if (t.status === 'running' && approval(w, j, t).code !== 'go') {
+                t.status = 'paused';
+                t.problem = 'Besked ändrat – arbetsledaren behöver bedöma säker återstart.';
+                note(w, j, a, 'Pågående moment pausat efter ändrat besked.');
+            }
+        }
+        if (j.case && ts.some(t => t.payer === 'insurance')) {
+            j.case.lastContact = data.date;
+            j.case.followup = data.followup || day(1);
+            j.case.status = data.decision === 'no' ? 'Avslag registrerat' : data.decision === 'withdrawn' ? 'Ändrat besked' : data.decision === 'pending' ? 'Inväntar besked' : 'Besked registrerat';
+            if (data.granted !== undefined && data.granted !== '' && data.decision === 'yes' && data.keys.includes('payment')) {
+                const amount = Number(data.granted);
+                ensure(Number.isFinite(amount) && amount >= 0, 'Ogiltigt beviljat belopp.');
+                j.case.granted = amount;
+                note(w, j, a, 'Beviljat belopp registrerat: ' + amount + ' kr.');
+            }
+        }
+        return j;
+    }
+    function revise(w, a, jid, tid, name, reason) { requireAdmin(w, a); const j = scopedJob(w, jid), t = scopedTask(j, tid); ensure(!closed(j) && !finished(t), 'Endast öppna moment kan ändras.'); ensure(name.trim() && reason.trim(), 'Ange ny omfattning och orsak.'); const old = t.name; t.name = name.trim(); t.version++; t.status = 'paused'; t.problem = ''; j.qc = false; note(w, j, a, `Ändrad omfattning v${t.version}: ${old} → ${t.name}. ${reason}. Tidigare besked gäller inte ny version.`); order(w, a, j, t.assignee, t.id, 'Ändrad omfattning', `${old} → ${t.name}. ${reason.trim()}.`); }
+    function clearProblem(w, a, jid, tid) { requireAdmin(w, a); const j = scopedJob(w, jid), t = scopedTask(j, tid); ensure(!closed(j) && !finished(t), 'Momentet är avslutat.'); ensure(t.problem, 'Inget hinder att kvittera.'); note(w, j, a, 'Hinder hanterat: ' + t.problem); t.problem = ''; }
+    function report(w, a, jid, input) { const j = scopedJob(w, jid); ensure(!closed(j), 'Jobbet är avslutat.'); ensure(admin(w, a) || (a.role === 'employee' && j.tasks.some(t => permitted(w, a, t))), 'Du har inte detta jobb.'); ensure(input.text.trim(), 'Beskriv tilläggsskadan.'); const affected = input.pauseId ? scopedTask(j, input.pauseId) : null; if (affected)
+        ensure(permitted(w, a, affected) && !finished(affected), 'Du får inte pausa momentet.'); const r = { id: uid(), text: input.text.trim(), photoId: input.photoId || '', at: now(), actor: a.id, status: 'new' }; j.supplements.unshift(r); if (affected) {
+        affected.status = 'paused';
+        affected.problem = 'Ny skada behöver bedömas.';
+    } note(w, j, a, 'Stopp och fota: ' + r.text); toLead(w, a, j, 'event', `Ny skada anmäld av ${member(w, a.id)?.name || 'medarbetare'}`, r.text, { taskId: affected?.id || '' }); return r; }
+    function convertSupplement(w, a, jid, sid, input) { requireAdmin(w, a); const j = scopedJob(w, jid), s = j.supplements.find(x => x.id === sid); ensure(s?.status === 'new', 'Tillägget är redan hanterat.'); const t = addTask(w, a, jid, input); s.status = 'reviewed'; s.taskId = t.id; return t; }
+    function assign(w, a, jid, tid, values) { requireAdmin(w, a); const j = scopedJob(w, jid), t = scopedTask(j, tid); ensure(!closed(j) && !finished(t), 'Momentet är avslutat.'); ensure(member(w, values.assignee), 'Välj medarbetare.'); ensure(t.status !== 'running' || (values.assignee === t.assignee && values.resource === t.resource), 'Pausa pågående arbete innan ansvarig eller resurs ändras.'); ensure(!values.resource || w.resources.some(r => r.id === values.resource && r.area === t.area), 'Ogiltig resurs.'); ensure(values.date && values.time && Number(values.minutes) > 0 && Number(values.minutes) <= 720, 'Ange giltig planerad tid.'); const was = { assignee: t.assignee, plan: planOf(w, t) }; Object.assign(t, { assignee: values.assignee, date: values.date, time: values.time, minutes: Number(values.minutes), resource: values.resource }); note(w, j, a, 'Planering ändrad: ' + t.name + ' → ' + member(w, t.assignee).name + ', ' + t.date + ' ' + t.time);
+        if (was.assignee !== t.assignee) {
+            withdraw(w, was.assignee, j.id, t.id);
+            info(w, a, j, was.assignee, 'Moment flyttat', `${t.name} görs nu av ${member(w, t.assignee).name}.`);
+            order(w, a, j, t.assignee, t.id, 'Nytt moment', `${t.name}.`);
+        }
+        else if (was.plan !== planOf(w, t))
+            order(w, a, j, t.assignee, t.id, 'Ändrad planering', `${t.name}: ${was.plan} → ${planOf(w, t)}.`); }
+    function priceRisk(j) { const p = j.price; if (!p || !p.base || !p.forecast)
+        return null; let margin = p.form === 'approx' ? Math.min(p.base * (p.percent || 0) / 100, p.cap ?? Infinity) : p.form === 'fixed' || p.form === 'ceiling' ? 0 : Infinity; if (!Number.isFinite(margin))
+        return null; const limit = p.base + margin; return p.forecast > limit ? { level: 'high', text: 'Prognosen överstiger dokumenterad prisgräns.', limit } : margin > 0 && p.forecast >= p.base + margin * .8 ? { level: 'warn', text: 'Prognosen närmar sig prisgränsen.', limit } : null; }
+    function canDeliver(j) { return !closed(j) && j.stage !== 'draft' && j.tasks.length > 0 && j.tasks.every(t => t.status === 'done') && !j.supplements.some(s => s.status === 'new') && j.qc; }
+    function setStage(w, a, jid, to, data = {}) { requireAdmin(w, a); const j = scopedJob(w, jid); if (to === 'delivered') {
+        ensure(canDeliver(j), 'Slutför samtliga moment, tillägg och kvalitetskontroll först.');
+        j.stage = 'delivered';
+        j.delivered = day();
+    }
+    else if (to === 'invoiced') {
+        ensure(j.stage === 'delivered', 'Jobbet måste vara levererat.');
+        ensure(data.ref?.trim(), 'Ange fakturareferens.');
+        j.stage = 'invoiced';
+        j.invoice = { ref: data.ref.trim(), date: day() };
+    }
+    else if (to === 'closed') {
+        ensure(!closed(j) && data.reason?.trim(), 'Ange varför uppdraget avslutas.');
+        j.stage = 'closed';
+        if (j.case)
+            j.case.status = 'Avslutat utan full reparation';
+        for (const to of assignees(j)) {
+            withdraw(w, to, j.id, null);
+            info(w, a, j, to, 'Jobbet avslutat', `${j.car} ${j.reg} görs inte färdigt. ${data.reason.trim()}`);
+        }
+        for (const t of j.tasks)
+            if (!finished(t))
+                t.status = 'cancelled';
+    }
+    else
+        throw Error('Ogiltig orderstatus.'); note(w, j, a, to === 'delivered' ? 'Levererad' : to === 'invoiced' ? 'Fakturerad: ' + data.ref : 'Avslutad utan full reparation: ' + data.reason); }
+    function next(w, j) {
+        const own = member(w, j.ownerId)?.name || owner(w).name;
+        const result = (type, text, detail, priority, date = j.followup || j.due || day(), who = own, tid = '') => ({ jobId: j.id, type, text, detail, priority, date, who, tid });
+        if (j.stage === 'invoiced' || j.stage === 'closed')
+            return null;
+        if (j.stage === 'delivered')
+            return result('invoice', 'Följ upp faktura', 'Levererad ' + j.delivered + ' · inte fakturerad', 85, j.delivered || day());
+        if (j.supplements.some(s => s.status === 'new'))
+            return result('supplement', 'Bedöm tilläggsskada', j.supplements.find(s => s.status === 'new').text, 100, day());
+        if (j.stage === 'draft')
+            return result('draft', 'Komplettera arbetsorder', 'Lägg till arbetsmoment och beställning.', 65, day());
+        const blocked = j.tasks.find(t => !finished(t) && approval(w, j, t).code !== 'go');
+        if (blocked) {
+            const isIns = blocked.payer === 'insurance';
+            const date = (isIns ? j.case?.followup : j.followup) || day();
+            return result(isIns ? 'insurance' : 'approval', isIns ? 'Följ upp försäkringsbesked' : 'Bekräfta beställning / prisgrund', `${blocked.name} · ${approval(w, j, blocked).reason}`, date < day() ? 98 : 80, date, own, blocked.id);
+        }
+        const problem = j.tasks.find(t => !finished(t) && t.problem);
+        if (problem)
+            return result('problem', 'Hantera hinder', problem.name + ' · ' + problem.problem, 94, day(), own, problem.id);
+        const part = j.parts.find(p => p.status !== 'received');
+        if (part)
+            return result('part', 'Följ upp reservdel', part.name, 79, j.followup || day(), own, part.taskId);
+        const risk = priceRisk(j);
+        if (risk)
+            return result('price', 'Kontrollera pris / inhämta besked', risk.text, risk.level === 'high' ? 92 : 72, day());
+        if (j.tasks.length && j.tasks.every(t => t.status === 'done'))
+            return result(j.qc ? 'deliver' : 'qc', j.qc ? 'Lämna ut bilen' : 'Gör kvalitetskontroll', j.qc ? 'Alla moment och kontroll klara.' : 'Samtliga arbetsmoment klara.', j.due <= day() ? 91 : 68, j.due);
+        const running = j.tasks.find(t => t.status === 'running');
+        const ready = j.tasks.find(t => !finished(t) && readiness(w, j, t).ready);
+        const t = running || ready || j.tasks.find(t => !finished(t));
+        const status = t && displayStatus(w, j, t);
+        return result('work', t?.status === 'running' ? 'Följ pågående arbete' : t && readiness(w, j, t).ready ? 'Nästa arbetsmoment' : 'Kontrollera arbetsflöde', t ? `${t.name} · ${status?.reason || status?.label || ''}` : 'Lägg till ett moment', j.due < day() ? 88 : 30, t?.date || j.due, member(w, t?.assignee)?.name || own, t?.id);
+    }
+    function jobActions(w, j) { const primary = next(w, j); if (!primary)
+        return []; const out = [primary]; if (closed(j) || j.stage === 'draft')
+        return out; const push = (type, text, detail, priority, date, tid = '') => { if (!out.some(x => x.type === type))
+        out.push({ jobId: j.id, type, text, detail, priority, date, who: member(w, j.ownerId)?.name || owner(w).name, tid }); }; const r = priceRisk(j); if (r)
+        push('price', 'Kontrollera pris / inhämta besked', r.text, r.level === 'high' ? 92 : 72, day()); const p = j.parts.find(p => p.status !== 'received'); if (p)
+        push('part', 'Följ upp reservdel', p.name, 79, j.followup || day(), p.taskId); const t = j.tasks.find(t => !finished(t) && t.problem); if (t)
+        push('problem', 'Hantera hinder', t.name + ' · ' + t.problem, 94, day(), t.id); const ins = j.tasks.find(t => !finished(t) && t.payer === 'insurance' && approval(w, j, t).code !== 'go'); if (ins) {
+        const date = j.case?.followup || day();
+        push('insurance', 'Följ upp försäkringsbesked', ins.name + ' · ' + approval(w, j, ins).reason, date < day() ? 98 : 80, date, ins.id);
+    } return out; }
+    const actions = w => [...w.jobs.flatMap(j => jobActions(w, j)), ...noticeActions(w), ...w.reminders.filter(r => !r.done).map(r => ({ jobId: r.jobId || '', reminderId: r.id, type: 'reminder', text: r.text, detail: 'Påminnelse', priority: r.date <= day() ? 93 : 55, date: r.date, who: member(w, r.assignee)?.name || owner(w).name }))].sort((a, b) => b.priority - a.priority || a.date.localeCompare(b.date));
+    function metrics(w) { return { active: w.jobs.filter(j => !closed(j)).length, today: w.jobs.filter(j => !closed(j) && j.due === day()).length, urgent: actions(w).filter(x => x.priority >= 75 && x.date <= day()).length, insurance: w.jobs.filter(j => !closed(j) && j.tasks.some(t => !finished(t) && t.payer === 'insurance' && approval(w, j, t).code !== 'go')).length, invoice: w.jobs.filter(j => j.stage === 'delivered').length }; }
+    function toggleModule(w, a, id, enabled) { requireAdmin(w, a); ensure(id !== 'core' && Object.hasOwn(MODULES, id), 'Okänd modul.'); if (!enabled) {
+        ensure(!w.jobs.some(j => (id === 'insurance' ? (!['invoiced', 'closed'].includes(j.stage) && (j.case || j.tasks.some(t => t.payer === 'insurance' && !finished(t)))) : !closed(j) && j.tasks.some(t => t.area === id && !finished(t)))), 'Det finns öppna jobb som behöver modulen. Avsluta dem först.');
+        w.modules = w.modules.filter(x => x !== id);
+    }
+    else if (!w.modules.includes(id))
+        w.modules.push(id); w.log.unshift({ at: now(), text: `${MODULES[id].name}: ${enabled ? 'aktiverad' : 'avaktiverad'}` }); }
+    function createWorkspace(name, person, mods = []) { const id = uid(), adminId = uid(); return { id, name: name.trim(), contact: '', modules: mods.filter(m => m !== 'core' && Object.hasOwn(MODULES, m)), members: [{ id: adminId, name: person.trim(), role: 'admin', owner: true }], resources: [], templates: {}, settings: { percent: 15, cap: 2000, terms: 'Exempelvillkor – verifiera avtal' }, jobs: [], reminders: [], log: [] }; }
+    function createJob(w, a, input) { requireAdmin(w, a); ensure(input.reg?.trim() && input.description?.trim(), 'Ange registreringsnummer och en kort beskrivning.'); const j = { id: uid(), reg: input.reg.trim().toUpperCase(), car: input.car?.trim() || 'Modell ej angiven', carColor: carColor(input.carColor), customer: input.customer?.trim() || '', contact: input.contact?.trim() || '', description: input.description.trim(), ownerId: a.id, created: day(), due: input.due || day(3), originalDue: input.due || day(3), followup: day(), stage: 'draft', tasks: [], case: null, price: { form: 'approx', base: 0, forecast: 0, percent: w.settings.percent, cap: w.settings.cap, terms: w.settings.terms }, parts: [], supplements: [], photos: [], history: [], qc: false, labor: 0, material: 0 }; w.jobs.unshift(j); note(w, j, a, 'Arbetsorder snabbregistrerad.'); return j; }
+    const minutes = t => { const [h, m] = (t.time || '08:00').split(':').map(Number); return h * 60 + m; };
+    function conflicts(w, j, t) { return w.jobs.filter(x => !closed(x)).flatMap(x => x.tasks.filter(y => !finished(y) && y.id !== t.id && y.date === t.date && (y.assignee === t.assignee || t.resource && y.resource === t.resource) && minutes(t) < minutes(y) + y.minutes && minutes(y) < minutes(t) + t.minutes).map(y => ({ job: x.reg, task: y.name }))); }
+    /* V3 Idag: one row per car for the person who must act, plus the workshop around them. */
+    const AREA_WORK = { core: 'arbetet', tyres: 'däckarbetet', mechanic: 'mekanikarbetet', body: 'karossarbetet', paint: 'lackeringen' };
+    const workName = t => /^tillägg/i.test(t.name) ? 'tillägget' : AREA_WORK[t.area] || 'arbetet';
+    function addressee(customer) {
+        const words = String(customer || '').trim().split(/\s+/).filter(Boolean);
+        if (!words.length)
+            return 'Kunden';
+        const company = words.length > 3 || words.some(x => /\d/.test(x) || /^(ab|hb|kb|ek\.?|ltd|inc|i|och|&)$/i.test(x));
+        return company ? words.join(' ') : words[0];
+    }
+    const longDay = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'long' });
+    const lower = s => s ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+    const upper = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+    const listText = parts => parts.length < 2 ? parts.join('') : parts.slice(0, -1).join(', ') + ' och ' + parts.at(-1);
+    function relDay(d) {
+        const n = Math.round((new Date(d + 'T12:00:00') - new Date(day() + 'T12:00:00')) / 86400000), wd = new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'long' });
+        return n === 0 ? 'idag' : n === 1 ? 'imorgon' : n === -1 ? 'igår' : n > 1 && n < 7 ? 'på ' + wd : n < -1 && n > -7 ? 'i ' + wd + 's' : longDay(d);
+    }
+    const AREA_DO = { paint: 'lacka', tyres: 'byta däck' };
+    const plannedText = (w, t) => `${member(w, t.assignee)?.name || 'Någon'} ${t.date < day() ? 'skulle ha börjat' : 'ska ' + (AREA_DO[t.area] || 'börja')} ${relDay(t.date)} ${t.time}.`;
+    function concerns(w, j) {
+        if (j.stage === 'invoiced' || j.stage === 'closed')
+            return [];
+        const ownerId = member(w, j.ownerId) ? j.ownerId : owner(w).id, cust = addressee(j.customer), today = day(), out = [];
+        const add = (type, text, detail, rank, date, tid = '', extra = {}) => out.push({ jobId: j.id, type, text, detail, rank, date: date || today, who: ownerId, tid, ...extra });
+        if (j.stage === 'delivered') {
+            add('invoice', 'Skicka fakturan', 'Bilen lämnades ut ' + longDay(j.delivered || today) + '.', 55, j.delivered);
+            return out;
+        }
+        if (j.stage === 'draft')
+            add('draft', 'Gör klart arbetsordern', 'Arbetsmoment och beställning saknas.', 80, today);
+        const fresh = j.supplements.find(s => s.status === 'new');
+        if (fresh)
+            add('supplement', 'Bedöm den nya skadan', `${member(w, fresh.actor)?.name || 'En medarbetare'} hittade: ${fresh.text}`, 95, today);
+        const asks = new Map(), followup = j.case ? j.case.followup : j.followup;
+        for (const t of j.tasks.filter(t => !finished(t))) {
+            const answer = necessary(t).map(k => t.approvals[k]).find(a => a?.version === t.version && ['no', 'withdrawn'].includes(a.decision));
+            if (answer) {
+                const who = t.payer === 'insurance' && t.approvals.order !== answer ? 'Försäkringen' : cust;
+                add('stopped', `${who} ${answer.decision === 'withdrawn' ? 'tog tillbaka sitt besked' : 'sa nej'}`, t.status === 'paused' ? 'Arbetet är pausat.' : 'Arbetet kan inte starta.', 100, today, t.id);
+                continue;
+            }
+            const a = approval(w, j, t);
+            if (a.code === 'wait' && a.missing) {
+                const order = t.payer === 'insurance' ? ['action', 'payment', 'order'] : ['order', 'payment'];
+                const first = order.find(k => a.missing.includes(k)), insurer = t.payer === 'insurance' && first !== 'order';
+                const text = !insurer ? `Få ja på ${workName(t)} från ${cust}` : first === 'payment' ? 'Fråga försäkringen om betalning' : `Fråga ${j.case?.company || 'försäkringen'} om ${workName(t)}`;
+                const prev = asks.get(text);
+                if (prev) {
+                    prev.tasks.push(t);
+                    prev.detail = `${prev.tasks.length} moment väntar på svaret.`;
+                    continue;
+                }
+                const date = !followup || followup < today ? followup || today : [followup, t.date].sort()[0] < today ? today : [followup, t.date].sort()[0];
+                const item = { jobId: j.id, type: 'answer', text, detail: insurer && first === 'payment' ? `${t.name} väntar på svaret.` : plannedText(w, t), rank: 90, date, who: ownerId, tid: t.id, tasks: [t], answerer: insurer ? 'insurance' : 'customer' };
+                asks.set(text, item);
+                out.push(item);
+                continue;
+            }
+            if (t.problem)
+                add('problem', `${member(w, t.assignee)?.name || 'Någon'} har anmält ett problem`, `${t.name}: ${t.problem}`, 98, today, t.id);
+        }
+        for (const p of j.parts.filter(p => p.status !== 'received')) {
+            const t = j.tasks.find(x => x.id === p.taskId), who = member(w, t?.assignee)?.name;
+            const late = (j.followup || today) < today ? `Delen skulle följas upp ${relDay(j.followup)}. ` : '';
+            add('part', `${upper(p.name)} har inte kommit`, `${late}${who ? who + ' kan inte börja' + (late ? '' : ' förrän delen har kommit') + '.' : 'Arbetet kan inte börja.'}`, 85, j.followup, p.taskId, { partId: p.id });
+        }
+        const risk = priceRisk(j);
+        if (risk) {
+            const riskText = risk.level === 'high' ? 'Priset är över gränsen.' : 'Priset närmar sig gränsen.';
+            const customerAsk = out.find(x => x.type === 'answer' && x.answerer === 'customer');
+            if (customerAsk) {
+                customerAsk.text = `Få ja på pris och ${customerAsk.tasks.length === 1 ? workObject(customerAsk.tasks[0]) : workName(customerAsk.tasks[0])}`;
+                customerAsk.detail = riskText;
+                customerAsk.risk = riskText;
+            }
+            else
+                add('price', `Prata med ${cust} om priset`, riskText, risk.level === 'high' ? 92 : 70, today);
+        }
+        if (j.stage !== 'draft' && j.tasks.length && j.tasks.every(t => t.status === 'done'))
+            add(j.qc ? 'deliver' : 'qc', j.qc ? 'Lämna ut bilen' : 'Gör kvalitetskontroll', j.qc ? 'Allt är klart och kontrollerat.' : 'Allt arbete är klart.', 60, j.due);
+        for (const r of w.reminders.filter(r => !r.done && r.jobId === j.id))
+            add('reminder', r.text, 'Påminnelse', 50, r.date, '', { reminderId: r.id, who: r.assignee || ownerId });
+        for (const x of out)
+            Object.assign(x, explain(w, j, x));
+        return out.map(({ tasks, risk, ...x }) => x);
+    }
+    function todayList(w, personId) {
+        const t0 = day(), t1 = day(1), bucket = (x, hinder) => hinder ? 1 : x.date < t0 ? 2 : x.date === t0 ? 3 : x.date === t1 ? 4 : 5;
+        const rows = [];
+        for (const j of w.jobs) {
+            const items = concerns(w, j).filter(x => x.who === personId);
+            if (!items.length)
+                continue;
+            const hinder = !closed(j) && j.due <= t0 && items.some(x => x.type !== 'deliver');
+            for (const x of items)
+                x.bucket = bucket(x, hinder);
+            items.sort((a, b) => a.bucket - b.bucket || b.rank - a.rank || a.date.localeCompare(b.date));
+            rows.push({ jobId: j.id, main: items[0], rest: items.slice(1), bucket: items[0].bucket, date: items[0].date });
+        }
+        for (const r of w.reminders.filter(r => !r.done && (r.assignee || owner(w).id) === personId && !w.jobs.some(j => j.id === r.jobId))) {
+            const x = { jobId: '', reminderId: r.id, type: 'reminder', text: r.text, detail: 'Påminnelse', rank: 50, date: r.date, who: personId, tid: '' };
+            x.bucket = bucket(x, false);
+            rows.push({ jobId: '', main: x, rest: [], bucket: x.bucket, date: x.date });
+        }
+        return rows.sort((a, b) => a.bucket - b.bucket || a.date.localeCompare(b.date) || b.main.rank - a.main.rank);
+    }
+    const BUCKETS = { 1: 'Ska lämnas ut idag', 2: 'Försenat', 3: 'Idag', 4: 'Imorgon', 5: 'Senare' };
+    const STATUS_ORDER = ['done', 'running', 'ready', 'waiting', 'stopped', 'draft'];
+    function workshopNow(w, personId) {
+        const pick = ['running', 'stopped', 'ready', 'waiting'];
+        return w.members.filter(m => m.id !== personId).map(m => {
+            const tasks = w.jobs.filter(j => !closed(j) && j.stage !== 'draft').flatMap(j => j.tasks.filter(t => t.assignee === m.id && !finished(t) && (t.status === 'running' || t.date <= day())).map(t => ({ job: j, task: t, status: displayStatus(w, j, t) })));
+            if (!tasks.length)
+                return null;
+            tasks.sort((a, b) => pick.indexOf(a.status.code) - pick.indexOf(b.status.code) || (a.task.date + a.task.time).localeCompare(b.task.date + b.task.time));
+            const { job, task, status } = tasks[0], part = job.parts.some(p => p.status !== 'received' && p.taskId === task.id);
+            const line = status.code === 'running' ? `${task.area === 'paint' ? 'Lackar' : 'Arbetar med'} ${job.car}` : status.code === 'ready' ? `${job.car} kl ${task.time}` : status.code === 'stopped' ? `${job.car} pausad` : `${job.car}, ${part ? 'del saknas' : 'väntar på svar'}`;
+            return { member: m, job, task, status, line, more: tasks.length - 1 };
+        }).filter(Boolean).sort((a, b) => STATUS_ORDER.indexOf(a.status.code) - STATUS_ORDER.indexOf(b.status.code));
+    }
+    const deliveriesToday = w => w.jobs.filter(j => !closed(j) && j.stage !== 'draft' && j.due <= day()).sort((a, b) => STATUS_ORDER.indexOf(displayStatus(w, a)?.code) - STATUS_ORDER.indexOf(displayStatus(w, b)?.code) || a.due.localeCompare(b.due));
+    /* V3 Jobb, Jobbkort och Registrera svar: what each car waits for, in plain words. */
+    function workObject(t) {
+        const extra = t.name.match(/^tillägg:\s*(.*)$/i);
+        if (!extra)
+            return workName(t);
+        const rest = lower(extra[1].trim());
+        return /^(byt|byta) /.test(rest) ? 'nytt ' + rest.replace(/^(byt|byta) /, '') : 'tillägget';
+    }
+    const VERBS = [[/^lackera\s+/i, 'lackar'], [/^rikta\s+/i, 'riktar'], [/^byt\s+/i, 'byter'], [/^montera\s+/i, 'monterar'], [/^förbered\s+/i, 'förbereder']];
+    function doingText(w, t) {
+        const who = member(w, t.assignee)?.name || 'Någon', verb = VERBS.find(([re]) => re.test(t.name));
+        return verb ? `${who} ${verb[1]} ${t.name.replace(verb[0], '')}` : `${who} arbetar med ${lower(t.name)}`;
+    }
+    const whenText = t => t.date === day() ? t.time : `${relDay(t.date)} ${t.time}`;
+    const rejectedKeys = t => necessary(t).filter(k => t.approvals[k]?.version === t.version && ['no', 'withdrawn'].includes(t.approvals[k].decision));
+    const insurerKey = (t, k) => t.payer === 'insurance' && k !== 'order';
+    function missingFor(t, missing) {
+        const order = t.payer === 'insurance' ? ['action', 'payment', 'order'] : ['order', 'payment'];
+        const first = order.find(k => missing.includes(k));
+        const insurer = insurerKey(t, first);
+        return { first, insurer, keys: missing.filter(k => insurerKey(t, k) === insurer) };
+    }
+    function waitInfo(w, j, t) {
+        const s = displayStatus(w, j, t);
+        if (!s)
+            return null;
+        const cust = addressee(j.customer), who = member(w, t.assignee)?.name || 'Någon';
+        if (s.code === 'stopped') {
+            const keys = rejectedKeys(t);
+            if (!keys.length)
+                return { ...s, pill: s.label, line: `${who} har anmält ett problem`, cause: 'problem' };
+            const answer = t.approvals[keys[0]], insurer = insurerKey(t, keys[0]);
+            return { ...s, pill: s.label, line: `${insurer ? 'Försäkringen' : cust} ${answer.decision === 'withdrawn' ? 'tog tillbaka sitt besked' : 'sa nej'}`, cause: 'answer', answerer: insurer ? 'insurance' : 'customer' };
+        }
+        if (s.code !== 'waiting')
+            return { ...s, pill: s.label, line: '' };
+        const a = approval(w, j, t);
+        if (a.code === 'wait' && a.missing) {
+            const m = missingFor(t, a.missing);
+            if (m.insurer)
+                return { ...s, pill: 'Väntar på försäkringen', line: m.first === 'payment' ? 'Försäkringens ja till betalning' : `Försäkringens ja till ${workObject(t)}`, cause: 'answer', answerer: 'insurance' };
+            return { ...s, pill: 'Väntar på kunden', line: `Kundens ja till ${workObject(t)}`, cause: 'answer', answerer: 'customer' };
+        }
+        if (a.code !== 'go')
+            return { ...s, pill: s.label, line: a.reason.replace(/\.$/, ''), cause: 'setup' };
+        if (j.stage === 'draft')
+            return { ...s, pill: s.label, line: 'Arbetsordern är inte klar', cause: 'draft' };
+        const dep = t.deps.map(id => j.tasks.find(x => x.id === id)).find(x => x && x.status !== 'done');
+        if (dep)
+            return { ...s, pill: `Väntar på moment ${j.tasks.indexOf(dep) + 1}`, line: `${dep.name} först`, cause: 'dep', blocker: dep.name };
+        const part = j.parts.find(p => p.status !== 'received' && p.taskId === t.id);
+        if (part)
+            return { ...s, pill: `Väntar på ${lower(part.name)}`, line: upper(part.name), cause: 'part', blocker: upper(part.name) };
+        const busy = (pred) => w.jobs.flatMap(x => x.tasks.filter(y => y.id !== t.id && y.status === 'running' && pred(y)).map(y => ({ job: x, task: y })))[0];
+        const room = t.resource && busy(y => y.resource === t.resource);
+        if (room) {
+            const res = w.resources.find(r => r.id === t.resource)?.name || 'Platsen';
+            return { ...s, pill: `Väntar på ${res}`, line: `${res}, som används för ${room.job.car}`, cause: 'resource', blocker: res, busy: `${res} används för ${room.job.car} just nu.` };
+        }
+        const other = busy(y => y.assignee === t.assignee);
+        if (other)
+            return { ...s, pill: `Väntar på ${who}`, line: `${who}, som ${other.task.area === 'paint' ? 'lackar' : 'arbetar med'} en annan bil`, cause: 'person', blocker: who, busy: `${who} ${other.task.area === 'paint' ? 'lackar' : 'arbetar med'} ${other.job.car} just nu.` };
+        return { ...s, pill: s.label, line: (s.reason || 'Väntar').replace(/\.$/, '') };
+    }
+    const waitWho = info => info.answerer === 'insurance' ? 'försäkringen' : info.answerer === 'customer' ? 'kunden' : lower(info.pill.replace(/^Väntar på /, ''));
+    function jobSummary(w, j) {
+        if (j.stage === 'closed')
+            return { status: null, line: 'Avslutad utan reparation', extra: '' };
+        if (j.stage === 'invoiced')
+            return { status: null, line: 'Fakturerad', extra: '' };
+        const status = displayStatus(w, j), out = { status, line: '', extra: '' };
+        if (j.stage === 'delivered')
+            out.line = 'Skicka fakturan';
+        else if (j.stage === 'draft')
+            out.line = 'Gör klart arbetsordern';
+        else if (status.code === 'done')
+            out.line = j.supplements.some(s => s.status === 'new') ? 'Bedöm den nya skadan' : j.qc ? 'Lämna ut bilen' : 'Gör kvalitetskontroll';
+        else if (status.code === 'ready')
+            out.line = `${status.task.name}, ${member(w, status.task.assignee)?.name || 'ingen vald'} ${whenText(status.task)}`;
+        else if (status.code === 'running')
+            out.line = doingText(w, status.task);
+        else
+            out.line = waitInfo(w, j, status.task).line;
+        if (status.task) {
+            const lines = new Set([out.line]);
+            for (const t of j.tasks.filter(t => !finished(t) && t !== status.task)) {
+                const info = waitInfo(w, j, t);
+                if (!info || !['waiting', 'stopped'].includes(info.code) || lines.has(info.line))
+                    continue;
+                out.extra = `${upper(workName(t))} ${info.code === 'stopped' ? 'är stoppad' : 'väntar på ' + waitWho(info)}`;
+                break;
+            }
+        }
+        return out;
+    }
+    const FLOW = ['Inne', 'Arbete', 'Kontroll', 'Utlämnad', 'Fakturerad'];
+    function flowStep(j) {
+        if (j.stage === 'invoiced')
+            return 4;
+        if (j.stage === 'delivered')
+            return 3;
+        if (j.stage === 'draft' || !j.tasks.length)
+            return 0;
+        if (j.tasks.every(finished))
+            return 2;
+        return j.tasks.some(t => ['running', 'done', 'paused'].includes(t.status)) ? 1 : 0;
+    }
+    function explain(w, j, x) {
+        const cust = addressee(j.customer), company = j.case?.company || 'Försäkringen';
+        if (x.type === 'answer') {
+            const insurer = x.answerer === 'insurance', parts = x.tasks.map(t => ({ tid: t.id, keys: missingFor(t, approval(w, j, t).missing).keys }));
+            const keys = ['action', 'payment', 'order'].filter(k => parts.some(p => p.keys.includes(k))), obj = x.tasks.length === 1 ? workObject(x.tasks[0]) : 'arbetet';
+            const t = x.tasks[0], doer = member(w, t.assignee)?.name || 'någon';
+            const question = insurer
+                ? keys.includes('action') ? `Har ${company} godkänt ${obj}${keys.includes('payment') ? ' och betalningen' : ''}?` : `Har ${company} godkänt betalningen?`
+                : keys.includes('order') ? `Har ${cust} beställt ${obj}${keys.includes('payment') ? ' och godkänt priset' : ''}?` : `Har ${cust} godkänt priset för ${obj}?`;
+            const issue = insurer
+                ? keys.includes('action') ? `${company} har inte godkänt ${obj}` : `${company} har inte svarat om betalningen`
+                : keys.includes('order') ? `${cust} har inte beställt ${obj}` : `${cust} har inte godkänt priset för ${obj}`;
+            const lead = x.risk ? x.risk + ' ' : '';
+            const why = `${lead}${plannedText(w, t)} ${x.tasks.length > 1 ? `${x.tasks.length} moment väntar på svaret.` : `Utan ja från ${insurer ? company : cust} kan ${doer} inte starta.`}`;
+            return { issue, why, answer: { question, parts, keys, work: obj, source: insurer ? (j.case?.company || 'Försäkringen') : (j.customer || 'Kunden'), by: insurer ? company : cust, payment: keys.includes('payment'), stopped: false } };
+        }
+        if (x.type === 'stopped') {
+            const t = j.tasks.find(t => t.id === x.tid), keys = rejectedKeys(t), insurer = insurerKey(t, keys[0]), by = insurer ? company : cust;
+            return { issue: x.text, why: `${x.detail} ${member(w, t.assignee)?.name || 'Ingen'} kan inte fortsätta med ${lower(t.name)}.`, answer: { question: `Har ${by} ändrat sitt besked om ${workObject(t)}?`, parts: [{ tid: t.id, keys }], keys, work: workObject(t), source: insurer ? (j.case?.company || 'Försäkringen') : (j.customer || 'Kunden'), by, payment: keys.includes('payment'), stopped: true } };
+        }
+        const issue = { invoice: 'Fakturan är inte skickad', draft: 'Arbetsordern är inte klar', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
+        return { issue, why: x.type === 'price' ? `Prata med ${cust} innan arbetet fortsätter.` : x.detail };
+    }
+    const HINDERS = ['stopped', 'problem', 'supplement', 'answer', 'part', 'price', 'draft'];
+    function jobHinder(w, j) {
+        if (closed(j))
+            return null;
+        const item = concerns(w, j).filter(x => HINDERS.includes(x.type)).sort((a, b) => b.rank - a.rank)[0];
+        if (item)
+            return { tone: ['stopped', 'problem'].includes(item.type) ? 'stopped' : 'waiting', title: item.issue, detail: item.why, item };
+        const status = displayStatus(w, j);
+        if (status?.code !== 'waiting' || !status.task)
+            return null;
+        const info = waitInfo(w, j, status.task), t = status.task, doer = member(w, t.assignee)?.name || 'Ingen';
+        const title = info.cause === 'person' ? `${info.blocker} är upptagen` : info.cause === 'resource' ? `${info.blocker} används` : info.cause === 'dep' ? `${upper(lower(t.name))} väntar på ett annat moment` : info.line;
+        const detail = info.cause === 'person' || info.cause === 'resource' ? `${info.busy} ${t.name} kan starta när ${info.cause === 'person' ? doer : info.blocker} är ledig.` : info.cause === 'dep' ? `${t.name} kan starta när ${info.blocker} är klar.` : status.reason;
+        return { tone: 'waiting', title, detail, item: { type: 'wait', cause: info.cause, tid: t.id, jobId: j.id } };
+    }
+    function applyAnswer(w, a, jid, answer, data) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid);
+        ensure(['yes', 'pending', 'no'].includes(data.decision), 'Välj ett svar.');
+        ensure(['Telefon', 'Mejl', 'Sms', 'På plats'].includes(data.channel), 'Välj hur du fick svaret.');
+        ensure(data.date && data.date <= day(), 'Svaret kan inte ha kommit ett datum som inte har varit.');
+        ensure(!answer.payment || data.decision !== 'yes' || data.terms?.trim(), 'Skriv vem som betalar och vilka villkor som gäller.');
+        const ref = data.note?.trim() ? `${data.channel}. ${data.note.trim()}` : data.channel;
+        if (answer.stopped && data.decision === 'pending') {
+            ensure(!closed(j), 'Jobbet är avslutat.');
+            note(w, j, a, `Inget nytt besked från ${answer.source} (${ref}).`);
+            if (j.case && answer.parts.some(p => j.tasks.find(t => t.id === p.tid)?.payer === 'insurance')) {
+                j.case.lastContact = data.date;
+                j.case.followup = day(1);
+            }
+            else
+                j.followup = day(1);
+            return j;
+        }
+        for (const p of answer.parts)
+            recordDecision(w, a, jid, [p.tid], { decision: data.decision, keys: p.keys, source: answer.source, ref, date: data.date, terms: data.terms || '', granted: data.granted, followup: day(1) });
+        if (!j.case || !answer.parts.some(p => j.tasks.find(t => t.id === p.tid)?.payer === 'insurance'))
+            j.followup = day(1);
+        return j;
+    }
+    function answerOutcome(before, jid, answer, data) {
+        const w = structuredClone(before), a = { id: owner(w).id, role: 'admin' };
+        if (!['yes', 'pending', 'no'].includes(data.decision))
+            return null;
+        if (answer.payment && data.decision === 'yes' && !data.terms?.trim())
+            return { tone: 'neutral', text: 'Skriv vem som betalar och vilka villkor som gäller. Sedan kan du spara.' };
+        applyAnswer(w, a, jid, answer, { ...data, channel: 'Telefon', date: day() });
+        const j = scopedJob(w, jid), ts = answer.parts.map(p => scopedTask(j, p.tid)), work = answer.work;
+        const name = t => member(w, t.assignee)?.name || 'Ingen';
+        if (data.decision === 'no')
+            return { tone: 'stopped', text: ts.length === 1 ? `När du sparar stoppas ${work}. ${name(ts[0])} kan inte starta.` : `När du sparar stoppas ${ts.length} moment.` };
+        if (data.decision === 'pending')
+            return { tone: 'neutral', text: `Inget ändras. ${upper(work)} väntar fortfarande på ${answer.by}.` };
+        const ready = ts.filter(t => readiness(w, j, t).ready || t.status === 'running');
+        if (ready.length === ts.length)
+            return { tone: 'ready', text: ts.length === 1 ? `När du sparar kan ${name(ts[0])} starta ${workName(ts[0])} ${relDay(ts[0].date)} ${ts[0].time}.` : `När du sparar kan alla ${ts.length} moment starta.` };
+        if (ready.length)
+            return { tone: 'ready', text: `När du sparar kan ${name(ready[0])} starta ${workName(ready[0])} ${relDay(ready[0].date)} ${ready[0].time}. ${ts.length - ready.length === 1 ? 'Ett moment' : ts.length - ready.length + ' moment'} väntar sedan på annat.` };
+        const t = ts[0], info = waitInfo(w, j, t);
+        if (info?.cause === 'problem' || (info?.code === 'stopped' && t.problem))
+            return { tone: 'waiting', text: `${upper(workObject(t))} får alla klartecken. Markera problemet som löst innan ${name(t)} fortsätter.` };
+        if (info?.cause === 'answer')
+            return { tone: 'waiting', text: `${upper(workObject(t))} behöver också ja från ${waitWho(info)} innan ${name(t)} kan starta.` };
+        const until = { dep: `${info?.blocker} är klar`, part: `${lower(info?.blocker || '')} har kommit`, resource: `${info?.blocker} är ledig`, person: `${info?.blocker} är ledig` }[info?.cause] || 'resten är klart';
+        return { tone: 'waiting', text: `${upper(workObject(t))} får alla klartecken, men kan starta först när ${until}.` };
+    }
+    /* V3 Medarbetarens vy (bild 2): what can I start now, and why the rest must wait. */
+    function workerReason(w, j, t) {
+        const info = waitInfo(w, j, t);
+        if (!info)
+            return '';
+        if (info.code === 'stopped')
+            return info.cause === 'answer' ? `Börja inte. ${info.line}.` : `Stoppat. ${t.problem || 'Ett problem är anmält.'}`;
+        if (info.code !== 'waiting')
+            return '';
+        if (info.cause === 'answer')
+            return info.answerer === 'insurance' ? 'Börja inte. Försäkringen har inte svarat.' : 'Börja inte. Kunden har inte sagt ja än.';
+        if (info.cause === 'dep') {
+            const dep = j.tasks.find(x => x.name === info.blocker && x.status !== 'done'), who = dep && dep.assignee !== t.assignee ? member(w, dep.assignee)?.name : '';
+            return who ? `Börja när ${who} är klar med ${lower(dep.name)}.` : `Börja när ${lower(info.blocker)} är klar.`;
+        }
+        if (info.cause === 'part')
+            return `Börja inte. ${info.blocker} har inte kommit.`;
+        if (info.cause === 'resource' && !w.jobs.some(x => x.tasks.some(y => y.id !== t.id && y.status === 'running' && y.resource === t.resource && y.assignee === t.assignee)))
+            return `${info.busy.replace(' just nu.', '')} just nu. Börja när den är ledig.`;
+        if (info.cause === 'person' || info.cause === 'resource') {
+            const other = w.jobs.flatMap(x => x.tasks.filter(y => y.id !== t.id && y.assignee === t.assignee && y.status === 'running').map(() => x))[0];
+            return `Gör klart ${other?.car || 'det du har påbörjat'} först.`;
+        }
+        if (info.cause === 'draft')
+            return 'Arbetsordern är inte klar.';
+        return info.line ? info.line + '.' : '';
+    }
+    function workerList(w, personId) {
+        const all = w.jobs.filter(j => !closed(j) && j.stage !== 'draft').flatMap(j => j.tasks.filter(t => t.assignee === personId && !finished(t)).map(t => ({ job: j, task: t, status: displayStatus(w, j, t) })))
+            .sort((a, b) => (a.task.date + a.task.time).localeCompare(b.task.date + b.task.time));
+        const running = all.find(x => x.task.status === 'running'), ready = all.filter(x => x.status.code === 'ready');
+        const now = running || ready[0] || null;
+        return { now, next: ready.filter(x => x !== now), blocked: all.filter(x => x !== now && !['ready', 'running'].includes(x.status.code)).map(x => ({ ...x, reason: workerReason(w, x.job, x.task) })) };
+    }
+    /* V3 Planering (bild 2 och 4): one row per person on a time axis. Finished work is left out (Fredriks beslut efter etapp 5). */
+    const minutesOf = time => { const [h, m] = String(time || '08:00').split(':').map(Number); return h * 60 + (m || 0); };
+    function planLine(w, j, t, status) {
+        if (status.code === 'stopped') {
+            const info = waitInfo(w, j, t);
+            if (info.cause === 'problem') return 'Problem anmält';
+            return info.answerer === 'insurance' ? 'Stoppad av försäkringen' : info.answerer === 'customer' ? 'Stoppad av kunden' : 'Stoppad';
+        }
+        if (status.code === 'draft') return 'Jobbet är inte färdigt';
+        return waitInfo(w, j, t).pill || status.label;
+    }
+    const PLAN_VIEW = { from: 7, to: 16 };
+    const inShopOn = (j, date) => !closed(j) || (j.stage !== 'closed' && j.delivered && j.delivered >= date);
+    /* Dates that have unfinished, assigned work: drives the red arrow at Fre for weekend work. */
+    const plannedDates = w => new Set(w.jobs.flatMap(j => j.tasks.filter(t => t.assignee && !finished(t) && inShopOn(j, t.date)).map(t => t.date)));
+    function planDay(w, date) {
+        const inShop = j => inShopOn(j, date);
+        const items = w.jobs.filter(inShop).flatMap(j => j.tasks.filter(t => t.date === date && t.assignee && !finished(t)).map(t => {
+            const start = minutesOf(t.time);
+            return { job: j, task: t, status: displayStatus(w, j, t), start, end: start + Math.max(15, Number(t.minutes) || 0) };
+        }));
+        /* The axis is the whole day; 07 to 16 is what shows first. late/early: something after 16 or before 07, each shown by a red arrow. */
+        const from = 0, to = 24, late = items.some(x => x.end > PLAN_VIEW.to * 60), lastEnd = Math.max(0, ...items.map(x => x.end)), early = items.some(x => x.start < PLAN_VIEW.from * 60), firstStart = Math.min(24 * 60, ...items.map(x => x.start));
+        const open = items.filter(x => x.task.status !== 'done'), blocked = open.filter(x => ['waiting', 'stopped', 'draft'].includes(x.status.code));
+        const rank = { stopped: 0, draft: 1, waiting: 2 };
+        const rows = [...w.members].sort((a, b) => (a.role === 'admin') - (b.role === 'admin')).map(m => {
+            const mine = items.filter(x => x.task.assignee === m.id).sort((a, b) => a.start - b.start || (a.task.status === 'done') - (b.task.status === 'done')), ends = [];
+            const blocks = mine.map(x => { let lane = ends.findIndex(e => e <= x.start); if (lane < 0) { lane = ends.length; ends.push(0); } ends[lane] = x.end; return { ...x, lane }; });
+            const stuck = blocks.filter(x => x.task.status !== 'done' && x.status.code in rank).sort((a, b) => rank[a.status.code] - rank[b.status.code] || a.start - b.start)[0];
+            const doneToday = !blocks.length && w.jobs.some(j => j.tasks.some(t => t.assignee === m.id && t.date === date && t.status === 'done'));
+            const line = doneToday ? { tone: 'done', text: 'Klart för dagen' } : !blocks.length ? { tone: 'none', text: 'Inget planerat' } : stuck ? { tone: stuck.status.code, text: planLine(w, stuck.job, stuck.task, stuck.status) } : { tone: 'ok', text: 'Enligt plan' };
+            return { member: m, blocks, lanes: Math.max(1, ends.length), line };
+        });
+        return { date, from, to, view: PLAN_VIEW, late, lastEnd, early, firstStart, rows, open: open.length, blocked: blocked.length };
+    }
+
+    /* Notices. A job order goes to the person who does the task: they confirm it with OK or answer with a short message.
+       The confirmation and the message go back to the workshop lead. Problems that a worker reports also end up here.
+       Everything is stored with the workspace on this device, but not in an export or backup. In the demo it shows when you switch to that person. */
+    /* A workshop can run the app for the lead only. A person without the app gets no orders, and nobody waits for their OK. */
+    const usesApp = (w, id) => { const m = member(w, id); return !!m && (m.role === 'admin' || !m.noApp); };
+    function inbox(w) { if (!Array.isArray(w.notices)) w.notices = []; return w.notices; }
+    function notify(w, n) { const x = { id: uid(), at: now(), from: '', jobId: '', taskId: '', lines: [], read: false, answer: null, handled: false, ...n }; inbox(w).unshift(x); return x; }
+    const planOf = (w, t) => `${relDay(t.date)} kl. ${t.time}, ${t.minutes} min${t.resource ? ', ' + (w.resources.find(r => r.id === t.resource)?.name || 'resurs') : ''}`;
+    function order(w, a, j, to, taskId, title, line) {
+        if (!to || to === a.id || !usesApp(w, to))
+            return null;
+        const open = inbox(w).find(n => n.kind === 'order' && !n.answer && n.to === to && n.jobId === j.id && n.taskId === taskId);
+        if (open) {
+            /* One open order per task and person, so a busy day does not stack up dialogs. */
+            if (!open.lines.includes(line))
+                open.lines.push(line);
+            if (open.title !== title && open.title !== 'Nytt moment')
+                open.title = 'Ändringar';
+            open.at = now();
+            open.read = false;
+            return open;
+        }
+        return notify(w, { kind: 'order', to, from: a.id, jobId: j.id, taskId, title, lines: [line] });
+    }
+    function withdraw(w, to, jobId, taskId) { for (const n of inbox(w))
+        if (n.kind === 'order' && !n.answer && n.to === to && n.jobId === jobId && (taskId === null || n.taskId === taskId))
+            n.answer = { type: 'withdrawn', at: now() }; }
+    function info(w, a, j, to, title, line) { if (to && to !== a.id && usesApp(w, to))
+        notify(w, { kind: 'info', to, from: a.id, jobId: j.id, title, lines: [line] }); }
+    const assignees = j => [...new Set(j.tasks.filter(t => !finished(t) && t.assignee).map(t => t.assignee))];
+    function jobChanged(w, a, j, line) { for (const to of assignees(j))
+        order(w, a, j, to, '', 'Ändring i jobbet', line); }
+    /* A reply goes back to the lead who sent the order. Problems and damage go to every lead. */
+    function toLead(w, a, j, kind, title, line, extra = {}, to = null) {
+        const targets = to ? [to] : leads(w).map(m => m.id);
+        return targets.filter(id => id !== a.id && member(w, id)?.role === 'admin').map(id => notify(w, { kind, to: id, from: a.id, jobId: j?.id || '', title, lines: [line], ...extra }))[0]; }
+    const sender = (w, n) => member(w, n.from)?.role === 'admin' ? n.from : owner(w)?.id;
+    function answerOrder(w, a, id, data) {
+        const n = inbox(w).find(x => x.id === id);
+        ensure(n && n.kind === 'order' && n.to === a.id, 'Ordern finns inte.');
+        ensure(!n.answer, 'Ordern är redan besvarad.');
+        const who = member(w, a.id)?.name || 'Medarbetaren', j = w.jobs.find(x => x.id === n.jobId), t = j?.tasks.find(x => x.id === n.taskId);
+        const about = `${n.title}${t ? ': ' + t.name : ''}${j ? ' · ' + j.car + ' ' + j.reg : ''}`;
+        if (data.type === 'message') {
+            const text = String(data.text || '').trim();
+            ensure(text, 'Skriv ett kort meddelande.');
+            ensure(text.length <= 200, 'Meddelandet får vara högst 200 tecken.');
+            n.answer = { type: 'message', text, at: now() };
+            toLead(w, a, j, 'reply', `Meddelande från ${who}`, text, { taskId: n.taskId, orderId: n.id, about }, sender(w, n));
+            if (j) note(w, j, a, `${who} svarade på ordern (${n.title}): ${text}`);
+        }
+        else {
+            n.answer = { type: 'ok', at: now() };
+            toLead(w, a, j, 'ack', `${who} har tagit emot`, about, { taskId: n.taskId, orderId: n.id }, sender(w, n));
+            if (j) note(w, j, a, `${who} bekräftade ordern: ${n.title}.`);
+        }
+        n.read = true;
+        return n;
+    }
+    /* A message is settled when the lead keeps the person, or when the task has already moved to someone else. */
+    function replyOpen(w, n) {
+        if (n.kind !== 'reply' || n.handled)
+            return false;
+        const j = w.jobs.find(x => x.id === n.jobId), t = j?.tasks.find(x => x.id === n.taskId);
+        if (!j || closed(j) || (t && (finished(t) || t.assignee !== n.from)))
+            return false;
+        return true;
+    }
+    function handleReply(w, a, id) { requireAdmin(w, a); const n = inbox(w).find(x => x.id === id); ensure(n && n.kind === 'reply', 'Meddelandet finns inte.'); n.handled = true; n.read = true; const j = w.jobs.find(x => x.id === n.jobId); if (j)
+        note(w, j, a, `Svar till ${member(w, n.from)?.name || 'medarbetaren'}: behåller planeringen.`); }
+    function orderOpen(w, n) {
+        if (n.kind !== 'order' || n.answer)
+            return false;
+        const j = w.jobs.find(x => x.id === n.jobId), t = j?.tasks.find(x => x.id === n.taskId);
+        return !!j && !closed(j) && usesApp(w, n.to) && (!n.taskId || (t && !finished(t) && t.assignee === n.to));
+    }
+    const noticesFor = (w, id) => inbox(w).filter(n => n.to === id);
+    const unread = (w, id) => noticesFor(w, id).filter(n => !n.read).length;
+    const pendingOrders = (w, id) => noticesFor(w, id).filter(n => orderOpen(w, n)).sort((a, b) => a.at.localeCompare(b.at));
+    const pendingReplies = w => inbox(w).filter(n => replyOpen(w, n));
+    function readNotice(w, a, id) { const n = inbox(w).find(x => x.id === id && x.to === a.id); if (n) n.read = true; }
+    function readAll(w, a) { for (const n of noticesFor(w, a.id)) n.read = true; }
+    /* What the assistant keeps an eye on: messages that wait for the lead, and orders nobody has confirmed. */
+    function noticeActions(w) {
+        const out = [], lead = id => member(w, id)?.name || owner(w)?.name || 'Arbetsledaren';
+        for (const n of pendingReplies(w)) {
+            const j = w.jobs.find(x => x.id === n.jobId);
+            out.push({ jobId: n.jobId, tid: n.taskId, noticeId: n.id, type: 'reply', text: `Svara ${member(w, n.from)?.name || 'medarbetaren'}: ”${n.lines[0]}”`, detail: n.about || (j ? j.car + ' ' + j.reg : ''), priority: 96, date: day(), who: lead(n.to), lead: n.to });
+        }
+        for (const n of inbox(w).filter(n => orderOpen(w, n))) {
+            const j = w.jobs.find(x => x.id === n.jobId), t = j.tasks.find(x => x.id === n.taskId), when = t?.date || day();
+            out.push({ jobId: n.jobId, tid: n.taskId, noticeId: n.id, type: 'unconfirmed', text: `${member(w, n.to)?.name || 'Medarbetaren'} har inte bekräftat ordern`, detail: `${n.title}${t ? ': ' + t.name : ''} · ${j.car} ${j.reg}`, priority: when <= day(1) ? 85 : 50, date: when, who: lead(n.from), lead: n.from });
+        }
+        return out;
+    }
+    /* People. A lead adds workers. Only the owner adds leads or changes someone's role, and the owner always stays a lead. */
+    function saveMember(w, a, { id = '', name, role = 'employee', app = true }) {
+        requireAdmin(w, a);
+        name = String(name || '').trim();
+        ensure(name, 'Ange namn.');
+        ensure(['admin', 'employee'].includes(role), 'Välj roll.');
+        const m = id ? member(w, id) : null;
+        ensure(!id || m, 'Personen finns inte.');
+        if (m && m.id === owner(w).id)
+            role = 'admin';
+        if (role === 'admin' || m?.role === 'admin')
+            ensure(isOwner(w, a) || (m?.id === a.id && role === 'admin'), 'Endast ägaren får lägga till eller ändra arbetsledare.');
+        const x = m || { id: uid() };
+        x.name = name;
+        x.role = role;
+        if (role === 'admin' || app) delete x.noApp; else x.noApp = true;
+        if (!m) w.members.push(x);
+        return x;
+    }
+    /* Resources. One that is planned on open work cannot be removed. */
+    const resourceUse = (w, id) => w.jobs.filter(j => !closed(j)).flatMap(j => j.tasks.filter(t => !finished(t) && t.resource === id));
+    function saveResource(w, a, { id = '', name, area }) {
+        requireAdmin(w, a);
+        name = String(name || '').trim();
+        ensure(name && (area === 'core' || w.modules.includes(area)), 'Ange giltig resurs.');
+        const r = id ? w.resources.find(x => x.id === id) : null;
+        ensure(!id || r, 'Resursen finns inte.');
+        if (r && r.area !== area)
+            ensure(!resourceUse(w, id).length, 'Resursen är planerad på moment och kan inte byta arbetsområde.');
+        const x = r || { id: uid() };
+        x.name = name;
+        x.area = area;
+        if (!r) w.resources.push(x);
+        return x;
+    }
+    function removeResource(w, a, id) {
+        requireAdmin(w, a);
+        const used = resourceUse(w, id).length;
+        ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
+        w.resources = w.resources.filter(r => r.id !== id);
+    }
+    const api = { leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    if (typeof module !== 'undefined' && module.exports)
+        module.exports = api;
+    else
+        root.TarTekDomain = api;
+})(globalThis);
