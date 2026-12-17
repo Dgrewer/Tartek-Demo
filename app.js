@@ -541,19 +541,20 @@
         setTimeout(() => runAssistant(r.run), voice ? 700 : 0); }
     /* Speech. The browser turns speech into text, and answers to spoken questions are read aloud. Nothing from the app is sent anywhere. */
     let recog = null, heard = '';
-    let focusOnRelease = 0;
     const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
     function speak(text) { const synth = globalThis.speechSynthesis; if (!synth || !globalThis.SpeechSynthesisUtterance) return; synth.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/•/g, '').replace(/·/g, ',')); u.lang = 'sv-SE'; const v = synth.getVoices().find(x => /^sv/i.test(x.lang)); if (v) u.voice = v; synth.speak(u); }
-    function listen() {
+    /* iPhone visar bara tangentbordet när fältet markeras direkt i en fingerhändelse. Testet på iPhone visade att det fungerar när fältet markeras i touchend, men inte i tidtagare, pointerup eller click. Därför öppnas frågerutan först när fingret släpps. */
+    let armedAsk = false, askHome = false;
+    const needsKeyboard = () => !SR || ((navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)));
+    function openAsk() {
+        const home = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+        const tip = SR && home ? 'Tal direkt i loggan fungerar inte i hemskärmsappen på iPhone. Tryck på mikrofonen på tangentbordet och tala, så skriver telefonen det du säger. Tryck sedan på Fråga. Eller öppna TarTek i Safari.' : 'Den här webbläsaren kan inte tolka tal. Tryck på mikrofonen på tangentbordet och tala, eller skriv frågan.';
+        showModal('Fråga assistenten', `<p class="muted">${esc(tip)}</p><div class="field full"><label for="ask-q">Din fråga</label><input id="ask-q" name="q" type="text" autocomplete="off" enterkeyhint="send" placeholder="Till exempel: Vad gör Samir imorgon?"></div>`, fd => { const text = String(fd.get('q') || '').trim(); if (!text) throw new Error('Säg eller skriv din fråga först.'); setTimeout(() => ask(text, true)); }, 'Fråga', { cls: 'ask-form' });
+        document.querySelector('#modal input[name=q]')?.focus();
+    }
+    function listen(fromHold = false) {
         globalThis.speechSynthesis?.cancel();
-        /* iPhone och iPad släpper inte fram taligenkänning till en app som ligger på hemskärmen. Då visas hur man talar via tangentbordet i stället. */
-        const iosHome = (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-        if (!SR || iosHome) {
-            const tip = iosHome ? 'Tal direkt i loggan fungerar inte i hemskärmsappen på iPhone. Tryck på mikrofonen på tangentbordet och tala, så skriver telefonen det du säger. Tryck sedan på Fråga. Eller öppna TarTek i Safari.' : 'Den här webbläsaren kan inte tolka tal. Tryck på mikrofonen på tangentbordet och tala, eller skriv frågan.';
-            showModal('Fråga assistenten', `<p class="muted">${esc(tip)}</p><div class="field full"><label for="ask-q">Din fråga</label><input id="ask-q" name="q" type="text" autocomplete="off" enterkeyhint="send" placeholder="Till exempel: Vad gör Samir imorgon?"></div>`, fd => { const text = String(fd.get('q') || '').trim(); if (!text) throw new Error('Säg eller skriv din fråga först.'); setTimeout(() => ask(text, true)); }, 'Fråga', { cls: 'ask-form' });
-            focusOnRelease = Date.now() + 4000; /* iPhone öppnar tangentbordet först när fingret släpps, så fältet markeras då. */
-            return;
-        }
+        if (needsKeyboard()) { if (fromHold) armedAsk = true; else openAsk(); return; }
         recog?.abort();
         heard = '';
         const r = new SR();
@@ -568,16 +569,17 @@
     }
     /* Hold the logo to talk. A short tap opens the assistant. */
     let pressTimer = 0, longPressed = false, noSelectUntil = 0;
-    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; noSelectUntil = Date.now() + 1500; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; navigator.vibrate?.(15); listen(); }, 450); });
+    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; noSelectUntil = Date.now() + 1500; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; navigator.vibrate?.(15); listen(true); }, 450); });
     for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
         app.addEventListener(type, () => clearTimeout(pressTimer));
     app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
-    /* Fältet ska vara markerat när tangentbordet kommer upp. iPhone visar tangentbordet bara när fältet markeras i en fingerhändelse (touchend eller click), inte när tidtagaren löser ut. Därför markeras fältet först när fingret släpps, och om det redan var markerat utan tangentbord tas markeringen bort och sätts om. */
-    let releaseAt = 0;
-    const grabFocus = (force = false) => { const i = document.querySelector('#modal[open] input[name=q]') || app.querySelector('#chat-form input'); if (!i) return; if (document.activeElement === i) { if (!force) return; i.blur(); } i.focus(); };
-    for (const type of ['pointerup', 'touchend', 'click']) document.addEventListener(type, () => { if (Date.now() >= focusOnRelease) return; if (!releaseAt) releaseAt = Date.now(); if (Date.now() > releaseAt + 1500) { focusOnRelease = 0; releaseAt = 0; return; } grabFocus(type !== 'pointerup'); if (type === 'click') { focusOnRelease = 0; releaseAt = 0; for (const ms of [60, 200, 450]) setTimeout(() => grabFocus(), ms); } }, true);
+    /* Fingret släpps: öppna frågerutan och markera fältet i samma fingerhändelse. */
+    const release = e => { if (!armedAsk) return; armedAsk = false; e?.cancelable && e.preventDefault(); /* utan detta flyttar efterföljande musfingerhändelser markeringen till rutan */ openAsk(); };
+    document.addEventListener('touchend', release, { capture: true, passive: false });
+    document.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') release(e); }, true);
+    for (const type of ['touchcancel', 'pointercancel']) document.addEventListener(type, () => { armedAsk = false; }, true);
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (Date.now() < noSelectUntil) setTimeout(() => getSelection()?.removeAllRanges(), 0); }, true);
     document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
     document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand-btn, [data-act=listen]')) globalThis.speechSynthesis?.cancel(); }, true);
