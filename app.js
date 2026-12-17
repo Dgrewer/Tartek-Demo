@@ -549,9 +549,8 @@
         /* iPhone och iPad släpper inte fram taligenkänning till en app som ligger på hemskärmen. Då visas hur man talar via tangentbordet i stället. */
         const iosHome = (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
         if (!SR || iosHome) {
-            const tip = iosHome ? 'Tal direkt i loggan fungerar inte i hemskärmsappen på iPhone. Tryck i fältet nedan och tryck på mikrofonen på tangentbordet, så skriver telefonen det du säger. Eller öppna TarTek i Safari.' : 'Den här webbläsaren kan inte tolka tal. Tryck i fältet nedan och använd mikrofonen på tangentbordet i stället.';
-            if (view !== 'assistant') setView('assistant');
-            if (chat.at(-1)?.text !== tip) { chat.push({ role: 'assistant', text: tip }); render(); }
+            const tip = iosHome ? 'Tal direkt i loggan fungerar inte i hemskärmsappen på iPhone. Tryck på mikrofonen på tangentbordet och tala, så skriver telefonen det du säger. Tryck sedan på Fråga. Eller öppna TarTek i Safari.' : 'Den här webbläsaren kan inte tolka tal. Tryck på mikrofonen på tangentbordet och tala, eller skriv frågan.';
+            showModal('Fråga assistenten', `<p class="muted">${esc(tip)}</p><div class="field full"><label for="ask-q">Din fråga</label><input id="ask-q" name="q" type="text" autocomplete="off" enterkeyhint="send" placeholder="Till exempel: Vad gör Samir imorgon?"></div>`, fd => { const text = String(fd.get('q') || '').trim(); if (!text) throw new Error('Säg eller skriv din fråga först.'); setTimeout(() => ask(text, true)); }, 'Fråga', { cls: 'ask-form' });
             focusOnRelease = Date.now() + 4000; /* iPhone öppnar tangentbordet först när fingret släpps, så fältet markeras då. */
             return;
         }
@@ -577,7 +576,7 @@
     document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
     /* Fältet ska vara markerat när tangentbordet kommer upp. iPhone visar tangentbordet bara när fältet markeras i en fingerhändelse (touchend eller click), inte när tidtagaren löser ut. Därför markeras fältet först när fingret släpps, och om det redan var markerat utan tangentbord tas markeringen bort och sätts om. */
     let releaseAt = 0;
-    const grabFocus = (force = false) => { const i = app.querySelector('#chat-form input'); if (!i) return; if (document.activeElement === i) { if (!force) return; i.blur(); } i.focus(); };
+    const grabFocus = (force = false) => { const i = document.querySelector('#modal[open] input[name=q]') || app.querySelector('#chat-form input'); if (!i) return; if (document.activeElement === i) { if (!force) return; i.blur(); } i.focus(); };
     for (const type of ['pointerup', 'touchend', 'click']) document.addEventListener(type, () => { if (Date.now() >= focusOnRelease) return; if (!releaseAt) releaseAt = Date.now(); if (Date.now() > releaseAt + 1500) { focusOnRelease = 0; releaseAt = 0; return; } grabFocus(type !== 'pointerup'); if (type === 'click') { focusOnRelease = 0; releaseAt = 0; for (const ms of [60, 200, 450]) setTimeout(() => grabFocus(), ms); } }, true);
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (Date.now() < noSelectUntil) setTimeout(() => getSelection()?.removeAllRanges(), 0); }, true);
     document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);

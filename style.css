@@ -675,7 +675,7 @@ dialog.msg-dialog .btn:not(.primary):not(.ghost) { background: #fff; }
 }
 
 /* Lyssningsrutan: ingen textmarkering eller Kopiera-meny när den öppnas med långt tryck. */
-dialog:has(.listen), dialog:has(.listen) * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, dialog:has(.ask-form) p { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
 /* Långt tryck gäller hela knappen: loggan, mellanrummet och texten tartek. Texten får inte fånga trycket eller markeras. */
 .brand-btn, .brand-btn * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
