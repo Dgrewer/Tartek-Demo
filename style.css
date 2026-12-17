@@ -673,3 +673,6 @@ dialog.msg-dialog .btn:not(.primary):not(.ghost) { background: #fff; }
     .job-brand .brand-mark { width: 34px; height: 34px; border-radius: 8px 8px 8px 2px; }
     .job-bar-end { gap: 2px; }
 }
+
+/* Lyssningsrutan: ingen textmarkering eller Kopiera-meny när den öppnas med långt tryck. */
+dialog:has(.listen), dialog:has(.listen) * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

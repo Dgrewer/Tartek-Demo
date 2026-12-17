@@ -545,10 +545,13 @@
     function speak(text) { const synth = globalThis.speechSynthesis; if (!synth || !globalThis.SpeechSynthesisUtterance) return; synth.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/•/g, '').replace(/·/g, ',')); u.lang = 'sv-SE'; const v = synth.getVoices().find(x => /^sv/i.test(x.lang)); if (v) u.voice = v; synth.speak(u); }
     function listen() {
         globalThis.speechSynthesis?.cancel();
-        if (!SR) {
+        /* iPhone och iPad släpper inte fram taligenkänning till en app som ligger på hemskärmen. Då visas hur man talar via tangentbordet i stället. */
+        const iosHome = (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+        if (!SR || iosHome) {
+            const tip = iosHome ? 'Tal direkt i loggan fungerar inte i hemskärmsappen på iPhone. Tryck i fältet nedan och tryck på mikrofonen på tangentbordet, så skriver telefonen det du säger. Eller öppna TarTek i Safari.' : 'Den här webbläsaren kan inte tolka tal. Tryck i fältet nedan och använd mikrofonen på tangentbordet i stället.';
             if (view !== 'assistant') setView('assistant');
+            if (chat.at(-1)?.text !== tip) { chat.push({ role: 'assistant', text: tip }); render(); }
             app.querySelector('#chat-form input')?.focus();
-            toast('Den här webbläsaren kan inte tolka tal. Använd mikrofonen på tangentbordet i stället.', true);
             return;
         }
         recog?.abort();
@@ -559,16 +562,19 @@
         showModal('Jag lyssnar', `<div class="listen"><span class="listen-pulse" aria-hidden="true">${ic('mic')}</span><p class="listen-text" aria-live="polite">Säg din fråga, till exempel ”Vad gör Samir imorgon?”</p></div>`, () => { const text = heard.trim(); recog?.stop(); recog = null; if (!text) { setTimeout(listen); return; } setTimeout(() => ask(text, true)); }, 'Klar', { cls: 'listen-form' });
         const out = () => document.querySelector('.listen-text');
         r.onresult = e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); recog = null; closeModal(); ask(text, true); } };
-        r.onerror = e => { if (recog !== r) return; recog = null; const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen, eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg && out()) { out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } };
+        r.onerror = e => { if (recog !== r) return; recog = null; const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan (på iPhone: Inställningar, Safari, Mikrofon) eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg && out()) { out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } };
         r.onend = () => { if (recog === r) { recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) { out().textContent = 'Jag hörde inget. Försök igen.'; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } } };
         try { r.start(); } catch (e) { recog = null; toast('Taligenkänningen kunde inte starta.', true); }
     }
     /* Hold the logo to talk. A short tap opens the assistant. */
-    let pressTimer = 0, longPressed = false;
-    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; navigator.vibrate?.(15); listen(); }, 450); });
+    let pressTimer = 0, longPressed = false, noSelectUntil = 0;
+    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; navigator.vibrate?.(15); listen(); }, 450); });
     for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
         app.addEventListener(type, () => clearTimeout(pressTimer));
     app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
+    /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
+    document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
+    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (Date.now() < noSelectUntil) setTimeout(() => getSelection()?.removeAllRanges(), 0); }, true);
     document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
     document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand-btn, [data-act=listen]')) globalThis.speechSynthesis?.cancel(); }, true);
     /* A change the assistant suggests opens the usual dialog, filled in where it could tell what you meant. */
