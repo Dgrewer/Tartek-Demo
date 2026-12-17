@@ -576,7 +576,10 @@
     app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
-    document.addEventListener('pointerup', () => { if (Date.now() < focusOnRelease) { focusOnRelease = 0; app.querySelector('#chat-form input')?.focus(); } }, true);
+    /* Fältet ska vara markerat när tangentbordet kommer upp. iPhone tar ibland tillbaka markeringen medan sidan ritas om, så det görs om några gånger under första sekunden. */
+    let keepFocusUntil = 0;
+    const grabFocus = () => { const i = app.querySelector('#chat-form input'); if (i && document.activeElement !== i) i.focus(); };
+    for (const type of ['pointerup', 'touchend', 'click']) document.addEventListener(type, () => { if (Date.now() < focusOnRelease) { focusOnRelease = 0; keepFocusUntil = Date.now() + 1200; grabFocus(); for (const ms of [60, 200, 450, 800]) setTimeout(() => { if (Date.now() < keepFocusUntil) grabFocus(); }, ms); } }, true);
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (Date.now() < noSelectUntil) setTimeout(() => getSelection()?.removeAllRanges(), 0); }, true);
     document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
     document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand-btn, [data-act=listen]')) globalThis.speechSynthesis?.cancel(); }, true);
