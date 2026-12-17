@@ -570,7 +570,7 @@
     }
     /* Hold the logo to talk. A short tap opens the assistant. */
     let pressTimer = 0, longPressed = false, noSelectUntil = 0;
-    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; navigator.vibrate?.(15); listen(); }, 450); });
+    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; noSelectUntil = Date.now() + 1500; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; navigator.vibrate?.(15); listen(); }, 450); });
     for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
         app.addEventListener(type, () => clearTimeout(pressTimer));
     app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
