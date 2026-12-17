@@ -552,7 +552,6 @@
             const tip = iosHome ? 'Tal direkt i loggan fungerar inte i hemskärmsappen på iPhone. Tryck i fältet nedan och tryck på mikrofonen på tangentbordet, så skriver telefonen det du säger. Eller öppna TarTek i Safari.' : 'Den här webbläsaren kan inte tolka tal. Tryck i fältet nedan och använd mikrofonen på tangentbordet i stället.';
             if (view !== 'assistant') setView('assistant');
             if (chat.at(-1)?.text !== tip) { chat.push({ role: 'assistant', text: tip }); render(); }
-            app.querySelector('#chat-form input')?.focus();
             focusOnRelease = Date.now() + 4000; /* iPhone öppnar tangentbordet först när fingret släpps, så fältet markeras då. */
             return;
         }
@@ -576,10 +575,10 @@
     app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
-    /* Fältet ska vara markerat när tangentbordet kommer upp. iPhone tar ibland tillbaka markeringen medan sidan ritas om, så det görs om några gånger under första sekunden. */
-    let keepFocusUntil = 0;
-    const grabFocus = () => { const i = app.querySelector('#chat-form input'); if (i && document.activeElement !== i) i.focus(); };
-    for (const type of ['pointerup', 'touchend', 'click']) document.addEventListener(type, () => { if (Date.now() < focusOnRelease) { focusOnRelease = 0; keepFocusUntil = Date.now() + 1200; grabFocus(); for (const ms of [60, 200, 450, 800]) setTimeout(() => { if (Date.now() < keepFocusUntil) grabFocus(); }, ms); } }, true);
+    /* Fältet ska vara markerat när tangentbordet kommer upp. iPhone visar tangentbordet bara när fältet markeras i en fingerhändelse (touchend eller click), inte när tidtagaren löser ut. Därför markeras fältet först när fingret släpps, och om det redan var markerat utan tangentbord tas markeringen bort och sätts om. */
+    let releaseAt = 0;
+    const grabFocus = (force = false) => { const i = app.querySelector('#chat-form input'); if (!i) return; if (document.activeElement === i) { if (!force) return; i.blur(); } i.focus(); };
+    for (const type of ['pointerup', 'touchend', 'click']) document.addEventListener(type, () => { if (Date.now() >= focusOnRelease) return; if (!releaseAt) releaseAt = Date.now(); if (Date.now() > releaseAt + 1500) { focusOnRelease = 0; releaseAt = 0; return; } grabFocus(type !== 'pointerup'); if (type === 'click') { focusOnRelease = 0; releaseAt = 0; for (const ms of [60, 200, 450]) setTimeout(() => grabFocus(), ms); } }, true);
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (Date.now() < noSelectUntil) setTimeout(() => getSelection()?.removeAllRanges(), 0); }, true);
     document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
     document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand-btn, [data-act=listen]')) globalThis.speechSynthesis?.cancel(); }, true);
