@@ -541,6 +541,7 @@
         setTimeout(() => runAssistant(r.run), voice ? 700 : 0); }
     /* Speech. The browser turns speech into text, and answers to spoken questions are read aloud. Nothing from the app is sent anywhere. */
     let recog = null, heard = '';
+    let focusOnRelease = 0;
     const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
     function speak(text) { const synth = globalThis.speechSynthesis; if (!synth || !globalThis.SpeechSynthesisUtterance) return; synth.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/•/g, '').replace(/·/g, ',')); u.lang = 'sv-SE'; const v = synth.getVoices().find(x => /^sv/i.test(x.lang)); if (v) u.voice = v; synth.speak(u); }
     function listen() {
@@ -552,6 +553,7 @@
             if (view !== 'assistant') setView('assistant');
             if (chat.at(-1)?.text !== tip) { chat.push({ role: 'assistant', text: tip }); render(); }
             app.querySelector('#chat-form input')?.focus();
+            focusOnRelease = Date.now() + 4000; /* iPhone öppnar tangentbordet först när fingret släpps, så fältet markeras då. */
             return;
         }
         recog?.abort();
@@ -574,6 +576,7 @@
     app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
+    document.addEventListener('pointerup', () => { if (Date.now() < focusOnRelease) { focusOnRelease = 0; app.querySelector('#chat-form input')?.focus(); } }, true);
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (Date.now() < noSelectUntil) setTimeout(() => getSelection()?.removeAllRanges(), 0); }, true);
     document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
     document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand-btn, [data-act=listen]')) globalThis.speechSynthesis?.cancel(); }, true);
