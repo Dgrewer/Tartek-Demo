@@ -285,7 +285,10 @@
         return result('work', t?.status === 'running' ? 'Följ pågående arbete' : t && readiness(w, j, t).ready ? 'Nästa arbetsmoment' : 'Kontrollera arbetsflöde', t ? `${t.name} · ${status?.reason || status?.label || ''}` : 'Lägg till ett moment', j.due < day() ? 88 : 30, t?.date || j.due, member(w, t?.assignee)?.name || own, t?.id);
     }
     function jobActions(w, j) { const primary = next(w, j); if (!primary)
-        return []; const out = [primary]; if (closed(j) || j.stage === 'draft')
+        return []; const out = [primary]; if (unanswered(j)) {
+        const m = messages(j).at(-1);
+        out.push({ jobId: j.id, type: 'message', text: `Svara ${addressee(j.customer)}`, detail: `”${preview(m.text, 60)}”`, priority: 96, date: localDay(m.at), who: member(w, j.ownerId)?.name || owner(w).name, tid: '' });
+    } if (closed(j) || j.stage === 'draft')
         return out; const push = (type, text, detail, priority, date, tid = '') => { if (!out.some(x => x.type === type))
         out.push({ jobId: j.id, type, text, detail, priority, date, who: member(w, j.ownerId)?.name || owner(w).name, tid }); }; const r = priceRisk(j); if (r)
         push('price', 'Kontrollera pris / inhämta besked', r.text, r.level === 'high' ? 92 : 72, day()); const p = j.parts.find(p => p.status !== 'received'); if (p)
@@ -303,7 +306,7 @@
     else if (!w.modules.includes(id))
         w.modules.push(id); w.log.unshift({ at: now(), text: `${MODULES[id].name}: ${enabled ? 'aktiverad' : 'avaktiverad'}` }); }
     function createWorkspace(name, person, mods = []) { const id = uid(), adminId = uid(); return { id, name: name.trim(), contact: '', modules: mods.filter(m => m !== 'core' && Object.hasOwn(MODULES, m)), members: [{ id: adminId, name: person.trim(), role: 'admin', owner: true }], resources: [], templates: {}, settings: { percent: 15, cap: 2000, terms: 'Exempelvillkor – verifiera avtal' }, jobs: [], reminders: [], log: [] }; }
-    function createJob(w, a, input) { requireAdmin(w, a); ensure(input.reg?.trim() && input.description?.trim(), 'Ange registreringsnummer och en kort beskrivning.'); const j = { id: uid(), reg: input.reg.trim().toUpperCase(), car: input.car?.trim() || 'Modell ej angiven', carColor: carColor(input.carColor), customer: input.customer?.trim() || '', contact: input.contact?.trim() || '', description: input.description.trim(), ownerId: a.id, created: day(), due: input.due || day(3), originalDue: input.due || day(3), followup: day(), stage: 'draft', tasks: [], case: null, price: { form: 'approx', base: 0, forecast: 0, percent: w.settings.percent, cap: w.settings.cap, terms: w.settings.terms }, parts: [], supplements: [], photos: [], history: [], qc: false, labor: 0, material: 0 }; w.jobs.unshift(j); note(w, j, a, 'Arbetsorder snabbregistrerad.'); return j; }
+    function createJob(w, a, input) { requireAdmin(w, a); ensure(input.reg?.trim() && input.description?.trim(), 'Ange registreringsnummer och en kort beskrivning.'); const j = { id: uid(), reg: input.reg.trim().toUpperCase(), car: input.car?.trim() || 'Modell ej angiven', carColor: carColor(input.carColor), customer: input.customer?.trim() || '', contact: input.contact?.trim() || '', description: input.description.trim(), ownerId: a.id, created: day(), due: input.due || day(3), originalDue: input.due || day(3), followup: day(), stage: 'draft', tasks: [], case: null, price: { form: 'approx', base: 0, forecast: 0, percent: w.settings.percent, cap: w.settings.cap, terms: w.settings.terms }, parts: [], supplements: [], photos: [], history: [], messages: [], qc: false, labor: 0, material: 0 }; w.jobs.unshift(j); note(w, j, a, 'Arbetsorder snabbregistrerad.'); return j; }
     const minutes = t => { const [h, m] = (t.time || '08:00').split(':').map(Number); return h * 60 + m; };
     function conflicts(w, j, t) { return w.jobs.filter(x => !closed(x)).flatMap(x => x.tasks.filter(y => !finished(y) && y.id !== t.id && y.date === t.date && (y.assignee === t.assignee || t.resource && y.resource === t.resource) && minutes(t) < minutes(y) + y.minutes && minutes(y) < minutes(t) + t.minutes).map(y => ({ job: x.reg, task: y.name }))); }
     /* V3 Idag: one row per car for the person who must act, plus the workshop around them. */
@@ -331,6 +334,10 @@
             return [];
         const ownerId = member(w, j.ownerId) ? j.ownerId : owner(w).id, cust = addressee(j.customer), today = day(), out = [];
         const add = (type, text, detail, rank, date, tid = '', extra = {}) => out.push({ jobId: j.id, type, text, detail, rank, date: date || today, who: ownerId, tid, ...extra });
+        if (unanswered(j)) {
+            const m = messages(j).at(-1);
+            add('message', `Svara ${cust}`, `”${preview(m.text)}”`, 97, localDay(m.at));
+        }
         if (j.stage === 'delivered') {
             add('invoice', 'Skicka fakturan', 'Bilen lämnades ut ' + longDay(j.delivered || today) + '.', 55, j.delivered);
             return out;
@@ -555,8 +562,134 @@
             const t = j.tasks.find(t => t.id === x.tid), keys = rejectedKeys(t), insurer = insurerKey(t, keys[0]), by = insurer ? company : cust;
             return { issue: x.text, why: `${x.detail} ${member(w, t.assignee)?.name || 'Ingen'} kan inte fortsätta med ${lower(t.name)}.`, answer: { question: `Har ${by} ändrat sitt besked om ${workObject(t)}?`, parts: [{ tid: t.id, keys }], keys, work: workObject(t), source: insurer ? (j.case?.company || 'Försäkringen') : (j.customer || 'Kunden'), by, payment: keys.includes('payment'), stopped: true } };
         }
-        const issue = { invoice: 'Fakturan är inte skickad', draft: 'Arbetsordern är inte klar', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
+        const issue = { message: `${cust} väntar på svar`, invoice: 'Fakturan är inte skickad', draft: 'Arbetsordern är inte klar', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
         return { issue, why: x.type === 'price' ? `Prata med ${cust} innan arbetet fortsätter.` : x.detail };
+    }
+    /* Customer contact. The customer gets a link to a status page and can write to the workshop there. The conversation is saved on the job.
+       The prototype has no server: the page is part of this app, messages are stored where the page is opened, and texts go out from the lead's own phone. */
+    const MESSAGE_MAX = 1000;
+    const messages = j => Array.isArray(j?.messages) ? j.messages : [];
+    const linkOpen = j => !['invoiced', 'closed'].includes(j.stage);
+    const unanswered = j => { const m = messages(j).at(-1); return !!m && m.from === 'customer' && !m.handled && linkOpen(j); };
+    const localDay = iso => { const d = new Date(iso); return isNaN(d) ? day() : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const preview = (text, max = 90) => { const t = String(text).replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t; };
+    const cleanMessage = text => { const t = String(text ?? '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); ensure(t, 'Skriv ett meddelande.'); ensure(t.length <= MESSAGE_MAX, `Meddelandet får vara högst ${MESSAGE_MAX} tecken.`); return t; };
+    function findShared(workspaces, token) {
+        if (typeof token !== 'string' || !token)
+            return null;
+        for (const w of workspaces || [])
+            for (const j of w.jobs || [])
+                if (j.share?.token === token)
+                    return { w, j };
+        return null;
+    }
+    function shareToken(w, a, jid) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid);
+        ensure(linkOpen(j), 'Ärendet är avslutat. Länken gäller inte längre.');
+        if (!j.share?.token)
+            j.share = { token: uid(), sent: '' };
+        return j.share.token;
+    }
+    /* how: 'sms' or 'copy'. phone: a number to remember on the job when the job has none. */
+    function markShared(w, a, jid, how = 'sms', phone = '') {
+        shareToken(w, a, jid);
+        const j = scopedJob(w, jid);
+        j.share.sent = now();
+        rememberPhone(j, phone);
+        note(w, j, a, how === 'copy' ? 'Statuslänken kopierad för att skickas till kunden.' : 'Statuslänk skickad till kunden med sms.');
+    }
+    const phoneIn = text => { const m = String(text || '').match(/\+?\d[\d\s-]{5,}\d/); return m ? m[0].replace(/[\s-]/g, '') : ''; };
+    function rememberPhone(j, phone) {
+        const p = phoneIn(phone);
+        if (p && !phoneIn(j.contact))
+            j.contact = j.contact?.trim() ? `${p} · ${j.contact.trim()}` : p;
+    }
+    function customerWrite(w, token, text) {
+        const j = w.jobs.find(j => j.share?.token === token);
+        ensure(j && linkOpen(j), 'Länken gäller inte längre.');
+        const m = { id: uid(), from: 'customer', text: cleanMessage(text), at: now() };
+        j.messages = [...messages(j), m];
+        return m;
+    }
+    function workshopWrite(w, a, jid, text) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid);
+        ensure(linkOpen(j), 'Ärendet är avslutat. Kunden kan inte se nya meddelanden.');
+        shareToken(w, a, jid);
+        const m = { id: uid(), from: 'workshop', text: cleanMessage(text), at: now(), by: a.id };
+        j.messages = [...messages(j), m];
+        return m;
+    }
+    /* The lead answered in another way, for example by phone. The question no longer waits. */
+    function answeredElsewhere(w, a, jid) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid), m = messages(j).at(-1);
+        ensure(m && m.from === 'customer' && !m.handled, 'Det finns ingen fråga som väntar på svar.');
+        m.handled = now();
+        note(w, j, a, `Kundens fråga besvarad per telefon: ”${preview(m.text, 60)}”`);
+    }
+    function markNotified(w, a, jid, mid, phone = '') {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid), m = messages(j).find(x => x.id === mid && x.from === 'workshop');
+        ensure(m, 'Meddelandet finns inte.');
+        m.notified = now();
+        if (!j.share.sent)
+            j.share.sent = m.notified; /* The text carries the status link. */
+        rememberPhone(j, phone);
+    }
+    /* What the customer sees: plain words, no prices, no internal notes and no names of the workers. */
+    function customerStatus(w, j) {
+        if (!linkOpen(j))
+            return { closed: true, title: 'Ärendet är avslutat', detail: `Tack för att du valde ${w.name}.`, steps: [] };
+        const open = j.tasks.filter(t => t.status !== 'cancelled'), allDone = j.stage !== 'draft' && open.length && open.every(t => t.status === 'done');
+        const company = j.case?.company || 'försäkringsbolaget', remaining = open.filter(t => !finished(t)), running = remaining.some(t => t.status === 'running');
+        const started = open.some(t => t.kind !== 'prep' && ['running', 'paused', 'done'].includes(t.status));
+        /* The customer hears about a wait only when it holds up all the work that is left. */
+        const waitsOn = t => { if (approval(w, j, t).code === 'go') return ''; const keys = necessary(t).filter(k => !approved(t, k)); return t.payer === 'insurance' && keys.some(k => k !== 'order') ? 'insurer' : 'customer'; };
+        const blocked = !running && remaining.length > 0 && remaining.every(waitsOn), insurerWait = blocked && remaining.some(t => waitsOn(t) === 'insurer'), customerWait = blocked && !insurerWait;
+        const partWait = !running && j.parts.some(p => p.status !== 'received'), next = remaining.map(t => t.date).sort()[0];
+        /* step: where the car is on the customer's timeline. */
+        let step = 'repair', title, detail;
+        if (j.stage === 'delivered') {
+            step = 'done';
+            title = 'Bilen är hämtad';
+            detail = `Tack för att du valde ${w.name}.`;
+        }
+        else if (allDone) {
+            step = j.qc ? 'ready' : 'repair';
+            title = j.qc ? 'Bilen är klar att hämta' : 'Vi gör en sista kontroll';
+            detail = j.qc ? 'Välkommen att hämta den.' : 'Arbetet är klart. Bilen blir snart klar att hämta.';
+        }
+        else if (j.stage === 'draft' || !open.length) {
+            step = 'in';
+            title = 'Vi har tagit emot bilen';
+            detail = 'Vi går igenom vad som behöver göras.';
+        }
+        else if (insurerWait) {
+            step = started ? 'repair' : 'insurer';
+            title = `Vi väntar på besked från ${company}`;
+            detail = `Vi ${started ? 'fortsätter' : 'börjar'} så snart vi har fått besked. Du behöver inte göra något.`;
+        }
+        else if (customerWait) {
+            title = 'Vi behöver ditt besked';
+            detail = 'Vi kontaktar dig om nästa steg. Du kan också skriva till oss här.';
+        }
+        else if (partWait) {
+            title = 'Vi väntar på en reservdel';
+            detail = 'Vi fortsätter så snart den har kommit.';
+        }
+        else if (started) {
+            title = 'Bilen repareras';
+            detail = 'Arbetet pågår.';
+        }
+        else {
+            title = 'Bilen står på tur';
+            detail = next && next >= day() ? `Arbetet börjar ${relDay(next)}.` : 'Arbetet börjar snart.';
+        }
+        const steps = [['in', 'Inlämnad'], ...(j.case ? [['insurer', `Besked från ${company}`]] : []), ['repair', 'Reparation'], ['ready', 'Klar att hämta'], ['out', 'Hämtad']];
+        const at = step === 'done' ? steps.length : steps.findIndex(([k]) => k === step);
+        return { closed: false, title, detail, due: step === 'done' || step === 'ready' ? '' : j.due, late: j.due < day(), steps: steps.map(([, label], i) => ({ label, state: i < at ? 'done' : i === at ? 'now' : 'next' })) };
     }
     const HINDERS = ['stopped', 'problem', 'supplement', 'answer', 'part', 'price', 'draft'];
     function jobHinder(w, j) {
@@ -830,7 +963,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

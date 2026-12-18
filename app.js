@@ -3,14 +3,33 @@
     const D = TarTekDomain, S = TarTekStorage, app = document.querySelector('#app'), modal = document.querySelector('#modal');
     const showComponents = new URLSearchParams(location.search).get('vy') === 'komponenter';
     let state = showComponents ? TarTekSeed() : S.read() || TarTekSeed(), view = 'overview', role = 'admin', employee = '', jobId = '', query = '', filter = 'all', assigneeFilter = 'all', split = false, planDate = D.day(), chat = [], chatSuggestion = null, modalHandler = null, toastTimer, photoURLs = [];
-    if (!Array.isArray(state.workspaces) || !state.workspaces.some(w => w.id === state.active) || !state.workspaces.every(w => Array.isArray(w.members) && w.members.some(m => m.role === 'admin') && Array.isArray(w.jobs) && Array.isArray(w.modules) && Array.isArray(w.reminders) && Array.isArray(w.resources) && w.settings)) {
+    const usable = s => Array.isArray(s?.workspaces) && s.workspaces.some(w => w.id === s.active) && s.workspaces.every(w => Array.isArray(w.members) && w.members.some(m => m.role === 'admin') && Array.isArray(w.jobs) && Array.isArray(w.modules) && Array.isArray(w.reminders) && Array.isArray(w.resources) && w.settings);
+    if (!usable(state)) {
         S.useMemory('Tidigare data har en okänd struktur. De har inte skrivits över. Du använder en tillfällig demo.');
         state = TarTekSeed();
     }
+    /* Customer contact came later. Older saved data gets the demo links and messages for the demo jobs that are where the demo left them, and an empty conversation for the rest. */
+    function addCustomerContact(s) {
+        let changed = false;
+        const base = TarTekSeed().workspaces;
+        for (const x of s.workspaces)
+            for (const j of x.jobs) {
+                if (Array.isArray(j.messages))
+                    continue;
+                const d = base.find(y => y.id === x.id)?.jobs.find(y => y.id === j.id);
+                j.messages = d && d.stage === j.stage ? structuredClone(d.messages) : [];
+                if (!j.share && d?.share && !s.workspaces.some(y => y.jobs.some(k => k.share?.token === d.share.token)))
+                    j.share = { ...d.share };
+                changed = true;
+            }
+        return changed;
+    }
+    if (addCustomerContact(state))
+        try { S.save(state); } catch { /* Shown as a storage problem when the app first saves. */ }
     const A = globalThis.TarTekAssistant, w = () => state.workspaces.find(w => w.id === state.active), actor = () => role === 'admin' ? { id: leadId(), role: 'admin' } : { id: employee, role: 'employee' }, getJob = id => D.scopedJob(w(), id), getTask = (j, id) => D.scopedTask(j, id), esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), attr = esc;
     const money = x => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 }).format(Number(x) || 0) + ' kr', name = id => D.member(w(), id)?.name || 'Ej tilldelad', fmt = d => { if (!d)
         return '–'; const days = Math.round((new Date(d + 'T12:00:00') - new Date(D.day() + 'T12:00:00')) / 86400000); return days === 0 ? 'Idag' : days === 1 ? 'Imorgon' : days === -1 ? 'Igår' : new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }); }, longDate = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' }), daysAgo = d => Math.max(0, Math.round((new Date(D.day() + 'T12:00:00') - new Date(d + 'T12:00:00')) / 86400000));
-    const paths = { stop: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>', logo: '<path d="M4 5h16M12 5v14M4 5l4 4m12-4-4 4"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/>', home: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>', car: '<path d="m5 7 2-4h10l2 4m-14 0-2 5v5h18v-5l-2-5H5ZM5 17v3m14-3v3M7 12h2m6 0h2"/>', carFront: '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5 8 6.7 4h10.6L19 8l2 3v7h-3v-2H6v2H3v-7l2-3Zm2 0h10l-1-2H8L7 8Zm-1 4a1.2 1.2 0 1 0 2.4 0A1.2 1.2 0 0 0 6 12Zm9.6 0a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 0 0-2.4 0Z"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 15h2m4 0h2"/>', users: '<circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 4v3"/>', spark: '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8L12 2Zm7 1v4m-2-2h4"/>', settings: '<circle cx="12" cy="12" r="3"/><path d="m10 3 4 0 .7 3 2 .9 2.7-1.6 2 3.5-2.2 2 .1 2.4 2.2 2-2 3.5-2.8-1.6-2 .9-.7 3H10l-.7-3-2-.9-2.8 1.6-2-3.5 2.2-2v-2.4l-2.2-2 2-3.5 2.8 1.6 2-.9.7-3Z"/>', plus: '<path d="M12 5v14M5 12h14"/>', arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>', chev: '<path d="m9 18 6-6-6-6"/>', back: '<path d="m15 18-6-6 6-6"/>', check: '<path d="m5 12 4 4L19 6"/>', checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', warning: '<path d="M10.3 4.5a2 2 0 0 1 3.4 0l8 13.5A2 2 0 0 1 20 21H4a2 2 0 0 1-1.7-3l8-13.5ZM12 9v4m0 4h.01"/>', shield: '<path d="M12 3 4 6v6c0 5 4 8 8 10 4-2 8-5 8-10V6l-8-3Z"/><path d="m8 12 3 3 5-6"/>', invoice: '<path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3Zm4 5h6m-6 4h6m-6 4h3"/>', search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>', box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7 5l9 4"/>', lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>', phone: '<path d="m4 3 4-1 3 5-3 3a14 14 0 0 0 6 6l3-3 5 3-1 4c-9 3-20-8-17-17Z"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>', photo: '<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="12" cy="12" r="4"/><path d="M8 5l1-2h6l1 2"/>', note: '<path d="M4 4h16v13l-4 4H4V4Zm12 17v-4h4M8 8h8m-8 4h8"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>', edit: '<path d="m5 16 11-11 3 3L8 19l-4 1 1-4Zm9-9 3 3"/>', play: '<path d="m8 5 12 7-12 7V5Z"/>', pause: '<path d="M9 5v14m6-14v14"/>', layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/>', download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>', upload: '<path d="M12 17V5m-5 5 5-5 5 5M4 16v5h16v-5"/>', trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/>', refresh: '<path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5m-4 4a8 8 0 0 0 14 5l3-3m0 5v-5h-5"/>', bell: '<path d="M4 18h16l-2-4V9a6 6 0 0 0-12 0v5l-2 4Zm6 3h4"/>', flag: '<path d="M5 21V4h14l-2 4 2 4H5"/>', copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/>', tool: '<path d="M14 7a5 5 0 0 0-6-5l3 3-2 3-3 1-3-3a5 5 0 0 0 5 6l8 8a2 2 0 0 0 3-3l-8-8"/>', key: '<circle cx="8" cy="15" r="5"/><path d="m12 11 8-8m-3 3 3 3m-6 0 3 3"/>', dot: '<circle cx="12" cy="12" r="3"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', house: '<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4v-9Z"/>', dots: '<circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/>' };
+    const paths = { stop: '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>', logo: '<path d="M4 5h16M12 5v14M4 5l4 4m12-4-4 4"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/>', home: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>', car: '<path d="m5 7 2-4h10l2 4m-14 0-2 5v5h18v-5l-2-5H5ZM5 17v3m14-3v3M7 12h2m6 0h2"/>', carFront: '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5 8 6.7 4h10.6L19 8l2 3v7h-3v-2H6v2H3v-7l2-3Zm2 0h10l-1-2H8L7 8Zm-1 4a1.2 1.2 0 1 0 2.4 0A1.2 1.2 0 0 0 6 12Zm9.6 0a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 0 0-2.4 0Z"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 15h2m4 0h2"/>', users: '<circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 4v3"/>', spark: '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8L12 2Zm7 1v4m-2-2h4"/>', settings: '<circle cx="12" cy="12" r="3"/><path d="m10 3 4 0 .7 3 2 .9 2.7-1.6 2 3.5-2.2 2 .1 2.4 2.2 2-2 3.5-2.8-1.6-2 .9-.7 3H10l-.7-3-2-.9-2.8 1.6-2-3.5 2.2-2v-2.4l-2.2-2 2-3.5 2.8 1.6 2-.9.7-3Z"/>', plus: '<path d="M12 5v14M5 12h14"/>', arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>', chev: '<path d="m9 18 6-6-6-6"/>', back: '<path d="m15 18-6-6 6-6"/>', check: '<path d="m5 12 4 4L19 6"/>', checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', warning: '<path d="M10.3 4.5a2 2 0 0 1 3.4 0l8 13.5A2 2 0 0 1 20 21H4a2 2 0 0 1-1.7-3l8-13.5ZM12 9v4m0 4h.01"/>', shield: '<path d="M12 3 4 6v6c0 5 4 8 8 10 4-2 8-5 8-10V6l-8-3Z"/><path d="m8 12 3 3 5-6"/>', invoice: '<path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3Zm4 5h6m-6 4h6m-6 4h3"/>', search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>', box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7 5l9 4"/>', lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>', phone: '<path d="m4 3 4-1 3 5-3 3a14 14 0 0 0 6 6l3-3 5 3-1 4c-9 3-20-8-17-17Z"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>', photo: '<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="12" cy="12" r="4"/><path d="M8 5l1-2h6l1 2"/>', note: '<path d="M4 4h16v13l-4 4H4V4Zm12 17v-4h4M8 8h8m-8 4h8"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>', edit: '<path d="m5 16 11-11 3 3L8 19l-4 1 1-4Zm9-9 3 3"/>', play: '<path d="m8 5 12 7-12 7V5Z"/>', pause: '<path d="M9 5v14m6-14v14"/>', layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/>', download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>', upload: '<path d="M12 17V5m-5 5 5-5 5 5M4 16v5h16v-5"/>', trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/>', refresh: '<path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5m-4 4a8 8 0 0 0 14 5l3-3m0 5v-5h-5"/>', bell: '<path d="M4 18h16l-2-4V9a6 6 0 0 0-12 0v5l-2 4Zm6 3h4"/>', flag: '<path d="M5 21V4h14l-2 4 2 4H5"/>', chat: '<path d="M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1Z"/>', send: '<path d="M21 3 3 10l7 3 3 7 8-17ZM10 13l5-5"/>', eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>', copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/>', tool: '<path d="M14 7a5 5 0 0 0-6-5l3 3-2 3-3 1-3-3a5 5 0 0 0 5 6l8 8a2 2 0 0 0 3-3l-8-8"/>', key: '<circle cx="8" cy="15" r="5"/><path d="m12 11 8-8m-3 3 3 3m-6 0 3 3"/>', dot: '<circle cx="12" cy="12" r="3"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', house: '<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4v-9Z"/>', dots: '<circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/>' };
     const ic = (k, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[k] || paths.dot}</svg>`;
     const btn = (label, act, opts = {}) => `<button type="button" class="btn ${opts.class || ''}" data-act="${attr(act)}" ${opts.id ? `data-id="${attr(opts.id)}"` : ''} ${opts.tid ? `data-tid="${attr(opts.tid)}"` : ''} ${opts.extra ? `data-extra="${attr(opts.extra)}"` : ''} ${opts.disabled ? 'disabled' : ''} ${opts.title ? `title="${attr(opts.title)}"` : ''}>${opts.icon ? ic(opts.icon) : ''}${esc(label)}</button>`;
     const badge = (label, cls = '') => `<span class="badge dot ${cls}">${esc(label)}</span>`;
@@ -98,7 +117,7 @@
     /* "Something new" is a new item on the assistant's list or a new unread notice, for the lead who is looking. */
     const seenNews = new Map();
     function checkNews() { if (role !== 'admin' || showComponents) return; const me = actor().id, cw = w();
-        const now = new Set([...D.actions(cw).map(a => `${a.type}|${a.jobId}|${a.tid || ''}|${a.text}`), ...D.noticesFor(cw, me).filter(n => !n.read).map(n => n.id)]);
+        const now = new Set([...D.actions(cw).map(a => `${a.type}|${a.jobId}|${a.tid || ''}|${a.text}`), ...D.noticesFor(cw, me).filter(n => !n.read).map(n => n.id), ...cw.jobs.filter(D.unanswered).map(j => 'msg|' + D.messages(j).at(-1).id)]);
         const before = seenNews.get(me);
         if (!before || [...now].some(k => !before.has(k))) spin();
         seenNews.set(me, now); }
@@ -106,6 +125,11 @@
         for (const url of photoURLs)
             URL.revokeObjectURL(url);
         photoURLs = [];
+        if (onCustomerPage()) {
+            app.innerHTML = customerView();
+            return;
+        }
+        document.title = TITLE;
         checkNews();
         const currentName = role === 'admin' ? name(leadId()) : name(employee);
         const title = ({ overview: 'Idag', jobs: 'Jobb', job: 'Jobb', plan: 'Planering', mine: 'Mina jobb', more: 'Mer', assistant: 'Assistent', settings: 'Inställningar' })[view];
@@ -154,7 +178,7 @@
     }
     const popped = new Set();
     function noticeCheck() {
-        if (modal.open || showComponents)
+        if (modal.open || showComponents || onCustomerPage())
             return;
         if (role === 'employee') {
             const n = D.pendingOrders(w(), employee)[0];
@@ -208,8 +232,8 @@
             return '<span class="date-pill">Lämnas ut idag</span>';
         return row.bucket === 5 ? `<span class="date-pill">${esc(shortDate(x.date))}</span>` : '';
     }
-    const doLabel = { answer: 'Registrera svar', stopped: 'Registrera svar', part: 'Delen har kommit', supplement: 'Bedöm skadan', invoice: 'Markera fakturerad', price: 'Se över priset', qc: 'Gör kontrollen', deliver: 'Lämna ut', draft: 'Lägg till moment', problem: 'Problemet är löst', reminder: 'Hantera påminnelse' };
-    const doIcon = { part: 'check', deliver: 'key', qc: 'check', invoice: 'check', problem: 'check' };
+    const doLabel = { message: 'Svara', answer: 'Registrera svar', stopped: 'Registrera svar', part: 'Delen har kommit', supplement: 'Bedöm skadan', invoice: 'Markera fakturerad', price: 'Se över priset', qc: 'Gör kontrollen', deliver: 'Lämna ut', draft: 'Lägg till moment', problem: 'Problemet är löst', reminder: 'Hantera påminnelse' };
+    const doIcon = { message: 'chat', part: 'check', deliver: 'key', qc: 'check', invoice: 'check', problem: 'check' };
     function doButton(x, cls) { return x.type === 'reminder' ? btn(doLabel.reminder, 'reminder-action', { id: x.reminderId, class: cls }) : btn(doLabel[x.type] || 'Öppna jobbet', 'next-action', { id: x.jobId, tid: x.tid, extra: x.type, class: cls, icon: doIcon[x.type] }); }
     function startHere(row) {
         if (!row)
@@ -369,7 +393,7 @@
         return `<article class="moment" id="task-${attr(t.id)}"><div class="moment-head"><div class="moment-name"><h3>${i + 1}. ${esc(t.name)}</h3><p class="why">${esc(name(t.assignee))}, ${esc(D.relDay(t.date))} ${esc(t.time)}</p></div>${menu('Fler val för ' + t.name, items)}</div>${pill}${t.status !== 'cancelled' && !D.finished(t) ? approvalsMini(t) : ''}${reason}${controls}</article>`;
     }
     function detailList(rows) { return `<dl class="detail-list">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl>`; }
-    function infoRow(key, title, summary, body) { return `<details class="info-row" data-fold="${attr(key)}" ${foldOpen(key) ? 'open' : ''}><summary><span class="fold-text"><strong class="info-title">${esc(title)}</strong><span class="why">${esc(summary)}</span></span>${ic('chev', 'fold-icon')}</summary><div class="info-body">${body}</div></details>`; }
+    function infoRow(key, title, summary, body, openByDefault = false) { return `<details class="info-row" data-fold="${attr(key)}" ${(folds[key] ?? openByDefault) ? 'open' : ''}><summary><span class="fold-text"><strong class="info-title">${esc(title)}</strong><span class="why">${esc(summary)}</span></span>${ic('chev', 'fold-icon')}</summary><div class="info-body">${body}</div></details>`; }
     const rowActions = (...list) => `<div class="btn-row">${list.filter(Boolean).join('')}</div>`;
     const amount = x => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 }).format(Number(x) || 0);
     const PRICE_FORM = { approx: 'Ungefärligt pris', fixed: 'Fast pris', ceiling: 'Pristak', running: 'Löpande pris' };
@@ -377,6 +401,8 @@
     function photoGrid(j) { return j.photos.length ? `<div class="photo-grid">${j.photos.map(p => `<div class="photo"><figure><img data-photo="${attr(p.id)}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>${role === 'admin' && !j.supplements.some(s => s.photoId === p.id) ? `<button type="button" class="iconbtn" data-act="delete-photo" data-id="${attr(j.id)}" data-extra="${attr(p.id)}" aria-label="Ta bort foto">${ic('close', 'sm')}</button>` : ''}</div>`).join('')}</div>` : '<p class="why">Inga foton än.</p>'; }
     function jobRowsAdmin(j) {
         const open = !D.closed(j), k = key => j.id + ':' + key, rows = [];
+        if (D.linkOpen(j) || D.messages(j).length)
+            rows.push(contactRow(j, k('contact')));
         const fresh = j.supplements.filter(s => s.status === 'new');
         if (j.supplements.length)
             rows.push(infoRow(k('supp'), 'Tillägg', fresh.length ? `${fresh.length === 1 ? 'En ny skada' : fresh.length + ' nya skador'} att bedöma` : `${j.supplements.length} bedömda`, j.supplements.map(s => `<div class="history-row"><strong>${esc(s.text)}</strong><br><span>${esc(name(s.actor))}, ${esc(new Date(s.at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }))}. ${s.status === 'new' ? 'Inte bedömd.' : 'Bedömd.'}</span>${s.status === 'new' && open ? rowActions(btn('Bedöm skadan', 'add-task', { id: j.id, extra: s.id, icon: 'plus' })) : ''}</div>`).join('')));
@@ -402,12 +428,12 @@
         if (!isAdmin && !j.tasks.some(t => t.assignee === employee))
             return '<div class="panel empty">Detta jobb är inte tilldelat dig.</div>';
         const open = !D.closed(j), done = j.tasks.filter(t => t.status === 'done').length, tasks = isAdmin ? j.tasks : j.tasks.filter(t => t.assignee === employee);
-        const jobMenu = isAdmin && open ? menu('Fler val för jobbet', [menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })]) : '';
+        const jobMenu = isAdmin && open ? menu('Fler val för jobbet', [menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem(j.share?.sent ? 'Skicka statuslänken igen' : 'Skicka statuslänk', 'cust-link', { id: j.id, icon: 'chat' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })]) : '';
         const bar = `<div class="job-bar"><div class="job-bar-start"><span class="job-brand">${brand(true)}</span><button type="button" class="back" data-act="nav" data-extra="${isAdmin ? 'jobs' : 'mine'}">${ic('back')} ${isAdmin ? 'Jobb' : 'Mina jobb'}</button></div><div class="job-bar-end"><span class="job-bell">${bell()}</span>${jobMenu}</div></div>`;
         const head = `<header class="job-hero">${vehicle(j, 'heading')}<p class="job-due">${esc(dueLine(j))}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
         const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${tasks.map(t => momentCard(j, t, j.tasks.indexOf(t), isAdmin)).join('')}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
         const side = isAdmin ? jobRowsAdmin(j) : `<div class="info-rows">${infoRow(j.id + ':photo', 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`)}</div>`;
-        return `${bar}<div class="job-layout"><div class="job-main">${head}${isAdmin ? hinderBox(j) : ''}${work}</div><aside class="job-side" aria-label="Övrigt om jobbet">${side}</aside></div>`;
+        return `${bar}<div class="job-layout"><div class="job-main">${head}${isAdmin ? customerAsk(j) + hinderBox(j) : ''}${work}</div><aside class="job-side" aria-label="Övrigt om jobbet">${side}</aside></div>`;
     }
     /* V3 Medarbetarens vy (bild 2): one big button for what can start now, plain reasons for the rest. */
     function workWindow(t) {
@@ -664,8 +690,9 @@
             await S.remove(wid, p.id).catch(() => { });
         throw e;
     } }
-    function newJob() { showModal('Registrera nytt jobb', `<p class="muted small" style="margin-bottom:13px">Börja med registreringsnummer och en kort beskrivning. Resten kan fyllas i senare.</p>${fields([field('Registreringsnummer', input('reg', '', 'text', 'required maxlength="24" autofocus')), field('Bilmodell (valfritt)', input('car')), colorPicker(), field('Vad ska göras?', textArea('description', '', 'required maxlength="1000"'), true), field('Lämnas ut', input('due', D.day(3), 'date', 'required')), field('Kund (valfritt)', input('customer')), field('Foto (valfritt)', files(), true)])}`, async (fd) => { let id; await photoMutation(fd, (cw, a, cs, p) => { const j = D.createJob(cw, a, Object.fromEntries(fd)); id = j.id; if (p)
-        j.photos.push(p); }, 'Jobbet är registrerat som utkast.'); openJob(id); }, 'Skapa jobb'); }
+    function newJob() { showModal('Registrera nytt jobb', `<p class="muted small" style="margin-bottom:13px">Börja med registreringsnummer och en kort beskrivning. Resten kan fyllas i senare.</p>${fields([field('Registreringsnummer', input('reg', '', 'text', 'required maxlength="24" autofocus')), field('Bilmodell (valfritt)', input('car')), colorPicker(), field('Vad ska göras?', textArea('description', '', 'required maxlength="1000"'), true), field('Lämnas ut', input('due', D.day(3), 'date', 'required')), field('Kund (valfritt)', input('customer')), field('Kundens mobilnummer (valfritt)', input('contact', '', 'tel', 'inputmode="tel" autocomplete="off"')), field('Foto (valfritt)', files(), true)])}${check('sendLink', 'yes', 'Skicka statuslänk till kunden', true)}`, async (fd) => { let id; await photoMutation(fd, (cw, a, cs, p) => { const j = D.createJob(cw, a, Object.fromEntries(fd)); id = j.id; if (p)
+        j.photos.push(p); }, 'Jobbet är registrerat som utkast.'); openJob(id); if (fd.get('sendLink') === 'yes')
+        setTimeout(() => smsDialog(id)); }, 'Skapa jobb'); }
     function editJob(j) { showModal('Redigera jobbet', fields([field('Registreringsnummer', input('reg', j.reg, 'text', 'required')), field('Bilmodell', input('car', j.car, 'text', 'required')), colorPicker(j.carColor), field('Kund', input('customer', j.customer)), field('Kontakt', input('contact', j.contact)), field('Beskrivning', textArea('description', j.description, 'required'), true), field('Ansvarig', select('ownerId', members(), j.ownerId)), field('Lämnas ut', input('due', j.due, 'date', 'required'))]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x), 'Jobbet är avslutat.'); D.ensure(formValue(fd, 'reg') && formValue(fd, 'description'), 'Ange regnummer och beskrivning.'); const old = x.due, before = { reg: x.reg, car: x.car, description: x.description }; for (const k of ['reg', 'car', 'customer', 'contact', 'description', 'ownerId', 'due'])
         x[k] = formValue(fd, k); x.reg = x.reg.toUpperCase(); x.carColor = D.carColor(fd.get('carColor')); D.ensure(D.member(cw, x.ownerId), 'Ogiltig ansvarig.'); D.note(cw, x, a, 'Jobbet uppdaterat' + (old !== x.due ? ' · utlämning ' + old + ' → ' + x.due : '')); const changes = [before.reg !== x.reg || before.car !== x.car ? `Bilen är nu ${x.car} ${x.reg}` : '', before.description !== x.description ? `Ny beskrivning: ${x.description}` : '', old !== x.due ? `Lämnas ut ${D.relDay(x.due)} i stället för ${D.relDay(old)}` : ''].filter(Boolean); if (changes.length)
         D.jobChanged(cw, a, x, changes.join('. ') + '.'); })); }
@@ -819,7 +846,9 @@
         cw.log = [];
     } }, 'Arbetsplatsen återställd.'); chat = []; chatSuggestion = null; }, 'Återställ'); }
     function nextAction(id, type, tid) { const j = getJob(id); if (view !== 'job' || jobId !== id)
-        openJob(id); if (['answer', 'stopped'].includes(type))
+        openJob(id); if (type === 'message')
+        customerReply(j);
+    else if (['answer', 'stopped'].includes(type))
         quickAnswer(j, tid, type);
     else if (['insurance', 'approval'].includes(type))
         decision(j, tid);
@@ -853,6 +882,125 @@
     function deliver(j) { showModal('Lämna ut bilen', `<p>Bekräfta att <strong>${esc(j.reg)} · ${esc(j.car)}</strong> har lämnats ut. Jobbet blir synligt i fakturauppföljningen.</p>${check('ok', 'yes', 'Bilen är utlämnad.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta utlämningen.'); D.setStage(cw, a, j.id, 'delivered'); }, 'Bilen är utlämnad. Den ligger nu under Fakturera.'), 'Lämna ut'); }
     function problemClear(j, t) { showModal('Problem löst', `<p style="margin-bottom:12px">${esc(t.name)} · ${esc(t.problem)}</p>${check('ok', 'yes', 'Jag har bedömt att detta hinder är löst.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta att problemet är löst.'); D.clearProblem(cw, a, j.id, t.id); }, 'Problem markerat som löst. Övriga startvillkor gäller fortfarande.')); }
     function partReceived(j, id) { const p = j.parts.find(x => x.id === id); showModal('Registrera mottagen del', `<p>${esc(p?.name)} · ${esc(j.reg)}</p>${check('ok', 'yes', 'Delen är mottagen och kontrollerad.')}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id), p = x.parts.find(p => p.id === id); D.ensure(p && fd.get('ok') === 'yes' && !D.closed(x), 'Bekräfta mottagen del.'); p.status = 'received'; D.note(cw, x, a, 'Reservdel mottagen: ' + p.name); }, 'Reservdel mottagen.')); }
+    /* Customer contact: a status link by text message, the customer's own page, and the conversation saved on the job.
+       The prototype has no server. Texts go out from the lead's phone, and the customer's page shows what is saved in the browser it is opened in. */
+    const KUND = '#kund/', TITLE = document.title;
+    let customerPreview = '', custThanks = false;
+    const custToken = () => location.hash.startsWith(KUND) ? decodeURIComponent(location.hash.slice(KUND.length)).trim() : '';
+    const onCustomerPage = () => !!(customerPreview || custToken());
+    const statusLink = token => location.href.split('#')[0] + KUND + encodeURIComponent(token);
+    const custWord = j => { const c = D.addressee(j.customer); return c === 'Kunden' ? 'kunden' : c; };
+    const textHTML = t => esc(t).replace(/\n/g, '<br>');
+    function msgTime(iso) {
+        const d = D.localDay(iso), t = new Date(iso).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+        return `${d === D.day() ? 'idag' : d === D.day(-1) ? 'igår' : shortDate(d)} ${t}`;
+    }
+    /* mine: whose messages sit on the right, the reader's own. */
+    function thread(msgs, mine, who, extra = () => '') {
+        return `<div class="chat-thread">${msgs.map(m => `<div class="bubble ${m.from === mine ? 'mine' : 'theirs'}"><p>${textHTML(m.text)}</p><span class="bubble-meta">${esc(who(m))} · ${esc(msgTime(m.at))}${extra(m)}</span></div>`).join('')}</div>`;
+    }
+    function workshopThread(j) {
+        const msgs = D.messages(j), lastOwn = msgs.filter(m => m.from === 'workshop').at(-1), open = D.linkOpen(j);
+        return thread(msgs, 'workshop', m => m.from === 'customer' ? (j.customer || 'Kunden') : name(m.by), m => m.from === 'customer'
+            ? (m.handled ? ' · besvarat per telefon' : '')
+            : m.notified ? ' · sms skickat' : open && m === lastOwn ? ` · <button type="button" class="linkbtn bubble-sms" data-act="msg-sms" data-id="${attr(j.id)}" data-extra="${attr(m.id)}">Skicka som sms</button>` : '');
+    }
+    function contactRow(j, key) {
+        const msgs = D.messages(j), open = D.linkOpen(j), waiting = D.unanswered(j), sent = j.share?.sent, cust = custWord(j);
+        const sentText = sent ? `Statuslänk skickad ${D.relDay(D.localDay(sent))}` : '';
+        const summary = waiting ? `Ny fråga från ${D.addressee(j.customer)}` : msgs.length ? `${msgs.length} ${msgs.length === 1 ? 'meddelande' : 'meddelanden'}, senast ${D.relDay(D.localDay(msgs.at(-1).at))}` : sentText || (open ? 'Statuslänken är inte skickad' : 'Inga meddelanden');
+        const intro = !open ? '' : !sent ? `<p class="why">Skicka en länk till ${esc(cust)}. Där syns hur det går med bilen, och ${esc(cust)} kan skriva till er i stället för att ringa.</p>` : msgs.length ? '' : `<p class="why">${esc(sentText)}. Inga meddelanden än.</p>`;
+        const first = !sent ? btn('Skicka statuslänk', 'cust-link', { id: j.id, class: 'primary', icon: 'chat' }) : waiting ? btn('Svara', 'cust-reply', { id: j.id, class: 'primary', icon: 'chat' }) : btn('Skriv till ' + cust, 'cust-reply', { id: j.id, icon: 'chat' });
+        return infoRow(key, 'Kundkontakt', summary, `${intro}${msgs.length ? workshopThread(j) : ''}${open ? rowActions(first, btn('Visa kundens sida', 'cust-preview', { id: j.id, icon: 'eye' })) : ''}`);
+    }
+    /* An unanswered question sits at the top of the job, above what holds up the work. */
+    function customerAsk(j) {
+        if (!D.unanswered(j))
+            return '';
+        const m = D.messages(j).at(-1);
+        return `<section class="cust-ask" aria-labelledby="cust-ask-title"><span class="cust-ask-icon" aria-hidden="true">${ic('chat')}</span><div class="cust-ask-text"><h2 id="cust-ask-title">${esc(D.addressee(j.customer))} har skrivit</h2><p>”${esc(D.preview(m.text, 160))}”</p><span class="why">${esc(upperFirst(msgTime(m.at)))}</span></div>${btn('Svara', 'cust-reply', { id: j.id, class: 'primary', icon: 'chat' })}</section>`;
+    }
+    function customerReply(j) {
+        const waiting = D.unanswered(j), last = D.messages(j).at(-1);
+        const body = `${waiting ? `<blockquote class="reply-quote cust-quote">”${textHTML(last.text)}”</blockquote>` : ''}${field(waiting ? 'Ditt svar' : 'Meddelande', textArea('text', '', `required maxlength="${D.MESSAGE_MAX}" rows="4" autofocus`), true, 'Syns på kundens statussida. I nästa steg kan du skicka det som sms.')}`;
+        const foot = `<div class="dialog-foot three-foot">${btn('Avbryt', 'close-modal', { class: 'ghost' })}${waiting ? btn('Jag har ringt i stället', 'cust-phoned', { id: j.id, icon: 'phone' }) : ''}<button type="submit" class="btn primary">${waiting ? 'Spara svar' : 'Spara'}</button></div>`;
+        showModal(waiting ? `Svara ${D.addressee(j.customer)}` : `Skriv till ${custWord(j)}`, body, fd => { let mid; formCommit((cw, a) => { mid = D.workshopWrite(cw, a, j.id, fd.get('text')).id; }, 'Sparat på kundens statussida.'); setTimeout(() => smsDialog(j.id, mid)); }, 'Spara', { foot });
+    }
+    function smsText(j, mid) {
+        const link = statusLink(j.share.token), sign = `/${name(leadId())}, ${w().name}`, cust = D.addressee(j.customer);
+        if (mid)
+            return `${D.messages(j).find(m => m.id === mid).text}\n\nSe status och svara här: ${link}\n${sign}`;
+        const car = j.car === 'Modell ej angiven' ? 'bil' : j.car;
+        return `${cust === 'Kunden' ? 'Hej!' : `Hej ${cust}!`} Här kan du följa reparationen av din ${car} (${j.reg}) och skriva till oss om du undrar något: ${link}\n${sign}`;
+    }
+    const smsHref = (phone, text) => `sms:${D.phoneIn(phone)}?&body=${encodeURIComponent(text)}`;
+    /* mid: a reply to tell the customer about. Without it the text carries the status link. */
+    function smsDialog(jid, mid = '') {
+        try {
+            commit((cw, a) => D.shareToken(cw, a, jid));
+        }
+        catch (e) {
+            toast(e.message, true);
+            return;
+        }
+        const j = getJob(jid), text = smsText(j, mid), phone = D.phoneIn(j.contact), cust = custWord(j);
+        const lead = mid ? `Svaret syns nu på kundens statussida. Skicka det också som sms, så ser ${cust} det direkt.` : 'Sms:et skickas från din egen telefon. Kontrollera texten och tryck Skicka i sms-appen.';
+        const body = `<p class="sms-lead">${esc(lead)}</p>${fields([field('Till', input('phone', phone, 'tel', 'inputmode="tel" autocomplete="off" placeholder="Mobilnummer"'), true), field('Meddelande', textArea('text', text, 'rows="6" maxlength="1600"'), true)])}`;
+        const foot = `<div class="dialog-foot sms-foot three-foot">${btn(mid ? 'Inte nu' : 'Avbryt', 'close-modal', { class: 'ghost' })}${btn('Kopiera', 'sms-copy', { id: jid, extra: mid, icon: 'copy' })}<a class="btn primary" data-sms="${attr(mid)}" data-id="${attr(jid)}" href="${attr(smsHref(phone, text))}">${ic('chat')}Öppna sms</a></div>`;
+        showModal(mid ? `Meddela ${cust}` : 'Skicka statuslänk', body, null, '', { foot });
+    }
+    function smsDone(jid, mid, phone, how) {
+        try {
+            commit((cw, a) => mid ? D.markNotified(cw, a, jid, mid, phone) : D.markShared(cw, a, jid, how, phone));
+        }
+        catch (e) {
+            toast(e.message, true);
+            return;
+        }
+        closeModal();
+        render();
+        toast(how === 'copy' ? 'Texten är kopierad. Klistra in den i ett sms till kunden.' : 'Sms-appen öppnas. Tryck Skicka där.');
+    }
+    function customerView() {
+        const token = customerPreview || custToken(), found = D.findShared(state.workspaces, token);
+        const banner = customerPreview ? `<div class="cust-preview">${ic('eye')}<span>Du ser kundens sida. Det du skriver här sparas som om kunden skrev det.</span>${btn('Tillbaka till jobbet', 'cust-preview-exit', { class: 'primary' })}</div>` : '';
+        const foot = `<footer class="cust-foot"><span class="cust-demo">Prototyp: meddelanden sparas bara i den här webbläsaren, och inga sms skickas automatiskt.</span><span class="cust-by">via tartek.</span></footer>`;
+        if (!found) {
+            document.title = 'Status för din bil';
+            return `<div class="cust-page">${banner}<main class="cust-main"><section class="cust-card cust-gone"><h1>Vi hittar inte ärendet</h1><p>Kontrollera att du har öppnat hela länken från sms:et. Har du frågor kan du kontakta verkstaden direkt.</p></section></main>${foot}</div>`;
+        }
+        const { w: cw, j } = found, st = D.customerStatus(cw, j), hello = D.addressee(j.customer);
+        document.title = `Status för din bil · ${cw.name}`;
+        const head = `<header class="cust-head"><span class="cust-mark" aria-hidden="true">${esc(cw.name.trim().charAt(0).toUpperCase())}</span><span class="cust-shop"><strong>${esc(cw.name)}</strong>${cw.contact ? `<span>${esc(cw.contact)}</span>` : ''}</span></header>`;
+        if (st.closed)
+            return `<div class="cust-page">${banner}${head}<main class="cust-main"><section class="cust-card cust-gone"><h1>${esc(st.title)}</h1><p>${esc(st.detail)}</p><p class="why">Den här länken gäller inte längre.</p></section></main>${foot}</div>`;
+        const due = st.due ? `<p class="cust-due">${ic('calendar')}<span>${st.late ? 'Vi hör av oss med en ny tid för när bilen är klar.' : `Beräknas klar <strong>${esc(longDate(st.due))}</strong>`}</span></p>` : '';
+        const steps = `<ol class="cust-steps" aria-label="Var bilen är">${st.steps.map(x => `<li class="step-${x.state}"${x.state === 'now' ? ' aria-current="step"' : ''}><span class="step-dot" aria-hidden="true">${x.state === 'done' ? ic('check') : ''}</span><span>${esc(x.label)}${x.state === 'done' ? '<span class="sr-only">, klart</span>' : ''}</span></li>`).join('')}</ol>`;
+        const msgs = D.messages(j), last = msgs.at(-1);
+        const chat = msgs.length ? thread(msgs, 'customer', m => m.from === 'customer' ? 'Du' : `${D.member(cw, m.by)?.name || 'Verkstaden'}, ${cw.name}`, m => m === last && m.from === 'customer' ? (m.handled ? ' · besvarat per telefon' : ' · skickat till verkstaden') : '') : '';
+        const thanks = custThanks ? `<p class="cust-thanks" role="status">${ic('check')}<span>Tack! Verkstaden har fått ditt meddelande och svarar så snart de kan.</span></p>` : '';
+        return `<div class="cust-page">${banner}${head}<main class="cust-main"><p class="cust-hello">${hello === 'Kunden' ? 'Hej!' : `Hej ${esc(hello)}!`}</p><div class="cust-car">${vehicle(j, 'card')}</div>`
+            + `<section class="cust-card cust-status" aria-labelledby="cust-status-title"><span class="cust-label">Status just nu</span><h1 id="cust-status-title">${esc(st.title)}</h1><p class="cust-detail">${esc(st.detail)}</p>${due}${steps}</section>`
+            + `<section class="cust-card cust-chat" aria-labelledby="cust-chat-title"><h2 id="cust-chat-title">Fråga verkstaden</h2><p class="why">Skriv här i stället för att ringa. Vi svarar här på sidan och meddelar dig med sms.</p>${chat}${thanks}<form id="cust-form" class="cust-form" data-token="${attr(token)}"><label for="cust-text" class="sr-only">Ditt meddelande till verkstaden</label><textarea id="cust-text" name="text" rows="3" maxlength="${D.MESSAGE_MAX}" required placeholder="Skriv ditt meddelande …"></textarea><div class="form-error" role="alert"></div><button type="submit" class="btn primary">${ic('send')}Skicka</button></form></section></main>${foot}</div>`;
+    }
+    function customerSend(form) {
+        const token = form.dataset.token, error = form.querySelector('.form-error');
+        try {
+            const clone = structuredClone(state), found = D.findShared(clone.workspaces, token);
+            D.ensure(found, 'Länken gäller inte längre.');
+            D.customerWrite(found.w, token, new FormData(form).get('text'));
+            S.save(clone);
+            state = clone;
+        }
+        catch (e) {
+            error.textContent = e.message;
+            error.classList.add('show');
+            return;
+        }
+        custThanks = true;
+        render();
+        document.querySelector('.cust-thanks')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
     async function dispatch(el) {
         const { act, id = '', tid = '', extra = '' } = el.dataset;
         try {
@@ -1071,8 +1219,48 @@
                 render();
                 return;
             }
+            if (act === 'cust-preview-exit') {
+                customerPreview = '';
+                custThanks = false;
+                render();
+                window.scrollTo(0, 0);
+                return;
+            }
             const j = getJob(id), t = tid ? getTask(j, tid) : null;
             switch (act) {
+                case 'cust-reply':
+                    customerReply(j);
+                    break;
+                case 'cust-link':
+                    smsDialog(j.id);
+                    break;
+                case 'msg-sms':
+                    smsDialog(j.id, extra);
+                    break;
+                case 'cust-phoned':
+                    closeModal();
+                    mutate((cw, a) => D.answeredElsewhere(cw, a, j.id), 'Frågan är markerad som besvarad.');
+                    break;
+                case 'cust-preview':
+                    customerPreview = commit((cw, a) => D.shareToken(cw, a, j.id));
+                    custThanks = false;
+                    closeModal();
+                    render();
+                    window.scrollTo(0, 0);
+                    break;
+                case 'sms-copy': {
+                    const f = el.closest('form');
+                    try {
+                        await navigator.clipboard.writeText(f.elements.text.value);
+                    }
+                    catch {
+                        f.elements.text.select();
+                        toast('Markera texten och kopiera den.', true);
+                        break;
+                    }
+                    smsDone(j.id, extra, f.elements.phone.value, 'copy');
+                    break;
+                }
                 case 'edit-job':
                     editJob(j);
                     break;
@@ -1224,7 +1412,13 @@
         renderComponents();
         return;
     }
-    document.addEventListener('click', e => { const el = e.target.closest('[data-act]');
+    document.addEventListener('click', e => { const sms = e.target.closest('a[data-sms]');
+        if (sms) {
+            const phone = sms.closest('form')?.elements.phone?.value || '';
+            setTimeout(() => smsDone(sms.dataset.id, sms.dataset.sms, phone, 'sms'));
+            return;
+        }
+        const el = e.target.closest('[data-act]');
         for (const m of document.querySelectorAll('details.more-menu[open]'))
             if (!m.contains(e.target) || (el && m.contains(el)))
                 m.open = false;
@@ -1257,7 +1451,10 @@
         if (results)
             results.innerHTML = jobRows();
     } if (e.target.form?.classList.contains('quick-answer'))
-        updateAnswer(e.target.form); });
+        updateAnswer(e.target.form);
+    const smsLink = e.target.form?.querySelector('a[data-sms]');
+    if (smsLink)
+        smsLink.href = smsHref(e.target.form.elements.phone.value, e.target.form.elements.text.value); });
     document.addEventListener('change', e => { const x = e.target; if (x.name === 'role' && x.form?.querySelector('.app-choice'))
         x.form.querySelector('.app-choice').hidden = x.value === 'admin';
     if (x.form?.classList.contains('quick-answer'))
@@ -1298,7 +1495,11 @@
         }
     } if (x.closest('#dialog-form') && x.name === 'template' && x.value)
         x.form.elements.name.value = x.value; });
-    document.addEventListener('submit', async (e) => { if (e.target.id === 'chat-form') {
+    document.addEventListener('submit', async (e) => { if (e.target.id === 'cust-form') {
+        e.preventDefault();
+        customerSend(e.target);
+        return;
+    } if (e.target.id === 'chat-form') {
         e.preventDefault();
         ask(new FormData(e.target).get('question'));
         return;
@@ -1318,6 +1519,12 @@
     } });
     modal.addEventListener('close', () => { if (recog) { recog.abort(); recog = null; } modalHandler = null; modalLocked = false; setTimeout(noticeCheck); });
     modal.addEventListener('cancel', e => { if (modalLocked) e.preventDefault(); });
+    addEventListener('hashchange', () => { custThanks = false; closeModal(); render(); window.scrollTo(0, 0); });
+    /* A message written in another tab, for example on the customer's page, shows up here without a reload. */
+    addEventListener('storage', e => { if (e.key !== S.KEY || !e.newValue)
+        return; const fresh = S.read(); if (!usable(fresh))
+        return; addCustomerContact(fresh); state = fresh; if (view === 'job' && !w().jobs.some(j => j.id === jobId))
+        view = role === 'admin' ? 'overview' : 'mine'; render(); });
     document.addEventListener('toggle', e => { if (e.target.matches?.('details[data-fold]'))
         folds[e.target.dataset.fold] = e.target.open; }, true);
     if (typeof matchMedia === 'function')

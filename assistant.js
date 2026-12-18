@@ -197,6 +197,10 @@
             return dayPlan(w, date);
 
         /* The workshop's lists. */
+        if (has(l, 'kund') && has(l, 'skriv', 'fraga', 'meddel', 'svar', 'sms')) {
+            const list = w.jobs.filter(D.unanswered);
+            return { text: listOr(list.map(j => `• ${carLine(j)} · ${D.addressee(j.customer)} väntar på svar: ”${D.preview(D.messages(j).at(-1).text, 70)}”`), 'Ingen kund väntar på svar.'), buttons: list.slice(0, 3).map(openJob) };
+        }
         if (has(l, 'bekraft', 'order', 'meddelande', 'svarat', 'notis', 'kvitter')) {
             const list = D.noticeActions(w);
             return { text: listOr(list.map(a => actionLine(w, a)), 'Alla har bekräftat sina order, och inga meddelanden väntar på dig.'), buttons: actionButtons(w, list) };

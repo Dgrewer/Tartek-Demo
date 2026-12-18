@@ -13,7 +13,9 @@
             'MNO 654': 'white', 'PQR 987': 'green', 'STU 111': 'blue', 'VWX 222': 'blue',
             'YZA 333': 'red', 'EFG 555': 'white', 'HIJ 666': 'gray', 'BCD 444': 'red',
         };
-        function order(id, reg, car, customer, description, due, stage = 'arrived', ins = null) { const j = D.createJob(w, a, { reg, car, carColor: colors[reg], customer, description, due: D.day(due) }); j.id = id; j.stage = stage; j.created = D.day(-4); j.contact = 'Demokontakt – inga riktiga uppgifter'; j.followup = D.day(0); j.case = ins ? { company: ins, handler: 'Handläggare (demo)', contact: 'Kontakt enligt skadeärende', number: 'DEMO-' + id.toUpperCase(), date: D.day(-4), lastContact: D.day(-3), followup: D.day(-1), status: 'Inskickat – inväntar besked', requested: 28000, granted: 0, deductible: 3000, calc: 'Kalkyl v1', notes: '' } : null; return j; }
+        /* A local time a number of days from today, as stored for messages. */
+        const at = (days, h, m) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d.toISOString(); };
+        function order(id, reg, car, customer, description, due, stage = 'arrived', ins = null) { const j = D.createJob(w, a, { reg, car, carColor: colors[reg], customer, description, due: D.day(due) }); j.id = id; j.stage = stage; j.created = D.day(-4); j.contact = 'Demokontakt – inga riktiga uppgifter'; j.followup = D.day(0); j.share = { token: 'demo-' + id, sent: at(-4, 9, 30) }; j.messages = []; j.case = ins ? { company: ins, handler: 'Handläggare (demo)', contact: 'Kontakt enligt skadeärende', number: 'DEMO-' + id.toUpperCase(), date: D.day(-4), lastContact: D.day(-3), followup: D.day(-1), status: 'Inskickat – inväntar besked', requested: 28000, granted: 0, deductible: 3000, calc: 'Kalkyl v1', notes: '' } : null; return j; }
         function task(j, id, name, area, assignee, opts = {}) { const t = D.makeTask(w, { name, area, assignee, payer: opts.payer || (j.case ? 'insurance' : 'private'), kind: opts.kind, resource: opts.resource || '', date: D.day(opts.offset || 0), time: opts.time || '08:00', minutes: opts.minutes || 120, deps: opts.deps || [] }); t.id = id; t.status = opts.status || 'waiting'; t.problem = opts.problem || ''; if (t.status === 'running')
             t.started = D.now(); for (const k of opts.approved || []) {
             t.approvals[k] = { version: 1, decision: 'yes', date: D.day(-3), source: k === 'order' ? 'Beställaren' : j.case?.company || 'Beställaren', ref: 'Fiktivt underlag ' + id, terms: k === 'payment' ? 'Avtalad prisgrund för momentet (demo)' : '', actor: a.id, registered: D.now() };
@@ -32,6 +34,7 @@
         j.case.granted = 12600;
         task(j, 'b-body', 'Byt stötfångare', 'body', 'a-ahmed', { approved: all, resource: 'r-body', time: '13:00', minutes: 90 });
         task(j, 'b-paint', 'Lackera stötfångare', 'paint', 'a-samir', { approved: ['action', 'payment'], resource: 'r-paint', deps: ['b-body'], offset: 1 });
+        j.messages.push({ id: 'msg-bmw-1', from: 'customer', text: 'Hej! Behöver jag betala självrisken när jag hämtar bilen?', at: at(-1, 18, 12) }, { id: 'msg-bmw-2', from: 'workshop', text: 'Hej Johan! Ja, självrisken betalar du när du hämtar bilen. Vi hör av oss när den är klar.', at: at(-1, 18, 40), by: 'owner-a', notified: at(-1, 18, 41) });
         j = order('audi', 'GHI 789', 'Audi A4', 'Mikael Lind', 'Parkeringsskada. Reservdel saknas.', 0, 'arrived', 'Folksam');
         j.case.followup = D.day(2);
         j.case.granted = 18000;
@@ -41,6 +44,7 @@
         j = order('kia', 'JKL 321', 'Kia Ceed', 'Emma Lund', 'Lackskada höger bakdörr.', 0);
         task(j, 'k-paint', 'Lackera höger bakdörr', 'paint', 'a-samir', { approved: priv, resource: 'r-paint', status: 'running', time: '08:00' });
         j.price = { form: 'fixed', base: 8200, forecast: 8200, percent: 0, cap: 0, terms: 'Fast pris (demo)' };
+        j.messages.push({ id: 'msg-kia-1', from: 'customer', text: 'Hej! Blir bilen klar idag? Jag kan hämta efter 16.', at: new Date(Date.now() - 50 * 60000).toISOString() });
         j = order('toyota', 'MNO 654', 'Toyota Corolla', 'Oskar Nilsson', 'Service och bromskontroll.', 0);
         task(j, 't-mech', 'Service och bromskontroll', 'mechanic', 'a-omar', { approved: priv, status: 'done', resource: 'r-lift' });
         j.qc = true;
@@ -73,7 +77,9 @@
         task(j, 'm-body', 'Riktning', 'body', 'a-ahmed', { status: 'cancelled' });
         j.case.status = 'Inlösen – avslutat';
         j = order('hyundai', 'EFG 555', 'Hyundai i30', 'Louise Andersson', 'Ny förfrågan, behöver kompletteras.', 4, 'draft');
+        j.share.sent = '';
         j = order('peugeot', 'HIJ 666', 'Peugeot 308', 'Alex Nyström', 'Mindre lackskada.', 1);
+        j.share.sent = '';
         task(j, 'p-paint', 'Förbered och lackera', 'paint', 'a-samir', { approved: priv, offset: 1, time: '14:00' });
         j.price.base = 6800;
         j.price.forecast = 6800;

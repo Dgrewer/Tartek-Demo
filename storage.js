@@ -83,7 +83,13 @@
                 need(uid(p.id) && text(p.name) && ['ordered', 'waiting', 'received'].includes(p.status) && j.tasks.some(t => t.id === p.taskId));
             for (const h of j.history)
                 need(text(h.text) && text(h.actor) && text(h.at));
+            /* Customer contact came later. Older backups have neither field. */
+            if (j.share !== undefined)
+                need(j.share && uid(j.share.token) && text(j.share.sent));
+            if (j.messages !== undefined)
+                need(objects(j.messages) && unique(j.messages.map(m => m.id)) && j.messages.every(m => uid(m.id) && ['customer', 'workshop'].includes(m.from) && text(m.text) && m.text.trim() && m.text.length <= D.MESSAGE_MAX && text(m.at) && (m.from === 'customer' || member(m.by)) && ['notified', 'handled'].every(k => m[k] === undefined || text(m[k]))));
         }
+        need(unique(w.jobs.map(j => j.share?.token).filter(Boolean)));
         need(unique(w.jobs.flatMap(j => j.photos.map(p => p.id))) && w.reminders.every(r => uid(r.id) && text(r.text) && date(r.date) && member(r.assignee) && typeof r.done === 'boolean' && (!r.jobId || w.jobs.some(j => j.id === r.jobId))));
         need(Object.values(w.templates).every(v => arr(v) && v.every(text)));
         return w;
@@ -101,5 +107,5 @@
                 s.photoId = map.get(s.photoId);
     } await tx('readwrite', s => { for (const [id, b] of blobs)
         s.put(b, key(w.id, id)); }); return w; }
-    root.TarTekStorage = { read, save, put, get, remove, exportWorkspace, importWorkspace, validate, useMemory, get issue() { return issue; } };
+    root.TarTekStorage = { KEY, read, save, put, get, remove, exportWorkspace, importWorkspace, validate, useMemory, get issue() { return issue; } };
 })(globalThis);

@@ -680,3 +680,75 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 /* Långt tryck gäller hela knappen: loggan, mellanrummet och texten tartek. Texten får inte fånga trycket eller markeras. */
 .brand-btn, .brand-btn * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .brand-btn .brand-name { pointer-events: none; }
+
+/* Kundkontakt: konversationen på jobbkortet och frågan överst när den väntar på svar. */
+.cust-ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 16px 18px; background: var(--blue-bg); border: 1px solid #c4dae6; border-radius: var(--radius); }
+.cust-ask-icon { width: 44px; height: 44px; border-radius: 50%; background: var(--blue); color: #fff; display: grid; place-items: center; }
+.cust-ask-text { display: grid; gap: 2px; min-width: 0; }
+.cust-ask-text h2 { font-size: 1.1875rem; }
+.cust-ask-text p { font-size: 1.0625rem; font-weight: 500; overflow-wrap: anywhere; }
+.cust-ask .btn { min-height: 52px; flex: 0 0 auto; }
+@media (max-width: 520px) {
+    .cust-ask { grid-template-columns: auto minmax(0, 1fr); }
+    .cust-ask .btn { grid-column: 1 / -1; width: 100%; }
+}
+.chat-thread { display: grid; gap: 10px; }
+.bubble { max-width: 86%; padding: 10px 14px; border-radius: 16px; display: grid; gap: 4px; }
+.bubble p { font-size: 1.0625rem; line-height: 1.4; overflow-wrap: anywhere; }
+.bubble.theirs { justify-self: start; background: #eef2f1; border-bottom-left-radius: 4px; }
+.bubble.mine { justify-self: end; background: var(--nav); color: #fff; border-bottom-right-radius: 4px; }
+.bubble-meta { font-size: 1rem; color: var(--muted); }
+.bubble.mine .bubble-meta { color: #c3d3d8; }
+.bubble .linkbtn { min-height: 44px; margin: -12px 0; padding: 0 2px; font-size: 1rem; color: inherit; }
+.bubble.mine .linkbtn { color: #fff; }
+.cust-quote { margin-bottom: 14px; }
+.sms-lead { margin-bottom: 12px; font-size: 1rem; color: var(--muted); }
+.sms-foot a.btn { text-decoration: none; }
+
+/* Kundens statussida: egen sida utan appens meny, byggd för mobilen. */
+.cust-page { min-height: 100dvh; display: flex; flex-direction: column; background: var(--paper); }
+.cust-preview { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 16px; background: var(--nav); color: #fff; }
+.cust-preview > span { flex: 1 1 220px; font-size: 1rem; font-weight: 500; }
+.cust-preview .btn.primary { flex: 0 0 auto; background: var(--orange); border-color: var(--orange); color: var(--nav); }
+.cust-head, .cust-main, .cust-foot { width: 100%; max-width: 640px; margin: 0 auto; }
+.cust-head { display: flex; align-items: center; gap: 12px; padding: 18px 16px 6px; }
+.cust-mark { width: 44px; height: 44px; flex-shrink: 0; display: grid; place-items: center; border-radius: 12px; background: var(--nav); color: #fff; font-size: 1.25rem; font-weight: 700; }
+.cust-shop { display: grid; line-height: 1.3; }
+.cust-shop strong { font-size: 1.0625rem; }
+.cust-shop span { font-size: 1rem; color: var(--muted); }
+.cust-main { flex: 1; display: grid; align-content: start; gap: 16px; padding: 8px 16px 24px; }
+.cust-hello { margin-top: 6px; font-size: 1.5rem; font-weight: 700; letter-spacing: -.02em; }
+.cust-car .vehicle-model { font-size: 1.1875rem; }
+.cust-card { display: grid; gap: 8px; padding: 20px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
+.cust-label { font-size: 1rem; font-weight: 600; color: var(--muted); }
+.cust-status h1 { font-size: 1.75rem; line-height: 1.2; }
+.cust-detail { font-size: 1.0625rem; }
+.cust-due { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 12px 14px; border-radius: 12px; background: #f2f5f4; font-size: 1.0625rem; }
+.cust-due .icon { flex-shrink: 0; }
+.cust-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; }
+.cust-steps li { position: relative; display: flex; align-items: center; gap: 12px; padding: 7px 0; color: var(--muted); font-weight: 500; }
+.cust-steps li:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: 35px; bottom: -7px; width: 2px; background: var(--line); }
+.step-dot { position: relative; z-index: 1; width: 28px; height: 28px; flex-shrink: 0; display: grid; place-items: center; border: 2px solid var(--line); border-radius: 50%; background: #fff; }
+.step-dot .icon { width: 16px; height: 16px; }
+.cust-steps .step-done { color: var(--ink); }
+.cust-steps .step-done .step-dot { background: var(--green); border-color: var(--green); color: #fff; }
+.cust-steps .step-done::after { background: var(--green); }
+.cust-steps .step-now { color: var(--ink); font-weight: 700; }
+.cust-steps .step-now .step-dot { background: var(--orange); border-color: var(--nav); }
+.cust-chat h2 { font-size: 1.25rem; }
+.cust-chat .chat-thread { margin-top: 6px; }
+.cust-form { display: grid; gap: 10px; margin-top: 6px; }
+.cust-form .form-error { margin-top: 0; }
+.cust-form .btn { justify-self: end; min-width: 150px; min-height: 52px; flex: 0 0 auto; }
+.cust-thanks { display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; border-radius: 12px; background: var(--green-bg); color: var(--green); font-weight: 600; }
+.cust-thanks .icon { flex-shrink: 0; margin-top: 2px; }
+.cust-gone { margin-top: 24px; }
+.cust-gone h1 { font-size: 1.5rem; }
+.cust-foot { display: grid; gap: 6px; padding: 4px 20px 28px; font-size: 1rem; color: var(--muted); text-align: center; }
+.cust-by { font-weight: 700; color: var(--ink); }
+@media (max-width: 520px) {
+    .three-foot { display: grid; }
+    .three-foot .btn { width: 100%; }
+    .three-foot .primary { order: -1; }
+    .three-foot .ghost { order: 1; }
+}
