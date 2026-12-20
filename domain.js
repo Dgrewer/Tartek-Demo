@@ -28,7 +28,7 @@
     const scopedJob = (w, id) => { const j = w.jobs.find(j => j.id === id); if (!j)
         throw Error('Jobbet finns inte i den här arbetsplatsen.'); return j; };
     const scopedTask = (j, id) => { const t = j.tasks.find(t => t.id === id); if (!t)
-        throw Error('Momentet hör inte till arbetsordern.'); return t; };
+        throw Error('Momentet hör inte till jobbet.'); return t; };
     const member = (w, id) => w.members.find(m => m.id === id);
     const ensure = (condition, message) => { if (!condition)
         throw Error(message); };
@@ -163,7 +163,7 @@
         ensure(!input.resource || w.resources.some(r => r.id === input.resource && r.area === input.area), 'Ogiltig resurs.');
         return { id: uid(), name: input.name.trim(), area: input.area, kind: input.kind === 'prep' ? 'prep' : 'repair', payer: input.payer, version: 1, approvals: {}, status: 'waiting', assignee: input.assignee, date: input.date || day(), time: input.time || '08:00', minutes: Number(input.minutes) || 60, resource: input.resource || '', deps: input.deps || [], problem: '', loggedMinutes: 0 };
     }
-    function addTask(w, a, jid, input) { requireAdmin(w, a); const j = scopedJob(w, jid); ensure(!closed(j), 'Jobbet är avslutat.'); ensure((input.deps || []).every(id => j.tasks.some(t => t.id === id)), 'Ogiltigt beroende.'); ensure(input.payer !== 'insurance' || j.case, 'Registrera ett försäkringsärende på arbetsordern först.'); const t = makeTask(w, input); j.tasks.push(t); if (j.stage === 'draft')
+    function addTask(w, a, jid, input) { requireAdmin(w, a); const j = scopedJob(w, jid); ensure(!closed(j), 'Jobbet är avslutat.'); ensure((input.deps || []).every(id => j.tasks.some(t => t.id === id)), 'Ogiltigt beroende.'); ensure(input.payer !== 'insurance' || j.case, 'Registrera ett försäkringsärende på jobbet först.'); const t = makeTask(w, input); j.tasks.push(t); if (j.stage === 'draft')
         j.stage = 'arrived'; j.qc = false; note(w, j, a, 'Nytt moment: ' + t.name + ' (inväntar egna besked).'); order(w, a, j, t.assignee, t.id, 'Nytt moment', `${t.name}.`); return t; }
     function recordDecision(w, a, jid, tids, data) {
         requireAdmin(w, a);
@@ -261,7 +261,7 @@
         if (j.supplements.some(s => s.status === 'new'))
             return result('supplement', 'Bedöm tilläggsskada', j.supplements.find(s => s.status === 'new').text, 100, day());
         if (j.stage === 'draft')
-            return result('draft', 'Komplettera arbetsorder', 'Lägg till arbetsmoment och beställning.', 65, day());
+            return result('draft', 'Komplettera jobbet', 'Lägg till arbetsmoment och beställning.', 65, day());
         const blocked = j.tasks.find(t => !finished(t) && approval(w, j, t).code !== 'go');
         if (blocked) {
             const isIns = blocked.payer === 'insurance';
@@ -358,7 +358,7 @@
             return out;
         }
         if (j.stage === 'draft')
-            add('draft', 'Gör klart arbetsordern', j.imported ? 'Importerat jobb. Lägg till arbetsmoment och beställning.' : 'Arbetsmoment och beställning saknas.', 80, j.imported ? [today, addDays(j.due, -1)].sort()[1] : today);
+            add('draft', 'Gör klart jobbet', j.imported ? 'Importerat jobb. Lägg till arbetsmoment och beställning.' : 'Arbetsmoment och beställning saknas.', 80, j.imported ? [today, addDays(j.due, -1)].sort()[1] : today);
         const fresh = j.supplements.find(s => s.status === 'new');
         if (fresh)
             add('supplement', 'Bedöm den nya skadan', `${member(w, fresh.actor)?.name || 'En medarbetare'} hittade: ${fresh.text}`, 95, today);
@@ -376,7 +376,7 @@
             if (a.code === 'wait' && a.missing) {
                 const order = t.payer === 'insurance' ? ['action', 'payment', 'order'] : ['order', 'payment'];
                 const first = order.find(k => a.missing.includes(k)), insurer = t.payer === 'insurance' && first !== 'order';
-                const text = !insurer ? `Få ja på ${workName(t)} från ${cust}` : first === 'payment' ? 'Fråga försäkringen om betalning' : `Fråga ${j.case?.company || 'försäkringen'} om ${workName(t)}`;
+                const text = !insurer ? `Få ja på ${workName(t)} från ${cust}` : first === 'payment' ? `Fråga ${j.case?.company || 'försäkringen'} om betalningen` : `Fråga ${j.case?.company || 'försäkringen'} om ${workName(t)}`;
                 const prev = asks.get(text);
                 if (prev) {
                     prev.tasks.push(t);
@@ -417,10 +417,12 @@
             Object.assign(x, explain(w, j, x));
         return out.map(({ tasks, risk, ...x }) => x);
     }
+    /* One rule for "to be delivered today", the same in Idag's first group, the side panel and Jobb's chip: not yet delivered and due today or earlier. */
+    const deliversToday = j => !closed(j) && j.due <= day();
     const bucketOf = (x, hinder) => { const t0 = day(); return hinder ? 1 : x.date < t0 ? 2 : x.date === t0 ? 3 : x.date === day(1) ? 4 : 5; };
     /* A job's concerns, most urgent first. The first one is the car's next step everywhere. */
     function sortedConcerns(w, j) {
-        const items = concerns(w, j), hinder = !closed(j) && j.due <= day() && items.some(x => x.type !== 'deliver');
+        const items = concerns(w, j), hinder = deliversToday(j);
         for (const x of items)
             x.bucket = bucketOf(x, hinder);
         return items.sort((a, b) => a.bucket - b.bucket || b.rank - a.rank || a.date.localeCompare(b.date));
@@ -471,7 +473,7 @@
             return { member: m, job, task, status, line, more: tasks.length - 1 };
         }).filter(Boolean).sort((a, b) => STATUS_ORDER.indexOf(a.status.code) - STATUS_ORDER.indexOf(b.status.code));
     }
-    const deliveriesToday = w => w.jobs.filter(j => !closed(j) && j.stage !== 'draft' && j.due <= day()).sort((a, b) => STATUS_ORDER.indexOf(displayStatus(w, a)?.code) - STATUS_ORDER.indexOf(displayStatus(w, b)?.code) || a.due.localeCompare(b.due));
+    const deliveriesToday = w => w.jobs.filter(deliversToday).sort((a, b) => STATUS_ORDER.indexOf(displayStatus(w, a)?.code) - STATUS_ORDER.indexOf(displayStatus(w, b)?.code) || a.due.localeCompare(b.due));
     /* V3 Jobb, Jobbkort och Registrera svar: what each car waits for, in plain words. */
     function workObject(t) {
         const extra = t.name.match(/^tillägg:\s*(.*)$/i);
@@ -529,11 +531,11 @@
         const room = t.resource && busy(y => y.resource === t.resource);
         if (room) {
             const res = w.resources.find(r => r.id === t.resource)?.name || 'Platsen';
-            return { ...s, pill: `Väntar på ${res}`, line: `${res}, som används för ${room.job.car}`, cause: 'resource', blocker: res, busy: `${res} används för ${room.job.car} just nu.` };
+            return { ...s, pill: `Väntar på ${res}`, line: `Väntar på ${res}`, cause: 'resource', blocker: res, busy: `${res} används för ${room.job.car} just nu.` };
         }
         const other = busy(y => y.assignee === t.assignee);
         if (other)
-            return { ...s, pill: `Väntar på ${who}`, line: `${who}, som ${other.task.area === 'paint' ? 'lackar' : 'arbetar med'} en annan bil`, cause: 'person', blocker: who, busy: `${who} ${other.task.area === 'paint' ? 'lackar' : 'arbetar med'} ${other.job.car} just nu.` };
+            return { ...s, pill: `Väntar på ${who}`, line: `Väntar på ${who}`, cause: 'person', blocker: who, busy: `${who} ${other.task.area === 'paint' ? 'lackar' : 'arbetar med'} ${other.job.car} just nu.` };
         return { ...s, pill: s.label, line: (s.reason || 'Väntar').replace(/\.$/, '') };
     }
     const waitWho = info => info.answerer === 'insurance' ? 'försäkringen' : info.answerer === 'customer' ? 'kunden' : lower(info.pill.replace(/^Väntar på /, ''));
@@ -546,7 +548,7 @@
         if (j.stage === 'delivered')
             out.line = 'Skicka fakturan';
         else if (j.stage === 'draft')
-            out.line = 'Gör klart arbetsordern';
+            out.line = 'Gör klart jobbet';
         else if (status.code === 'done')
             out.line = j.supplements.some(s => s.status === 'new') ? 'Bedöm den nya skadan' : j.qc ? 'Lämna ut bilen' : 'Gör kvalitetskontroll';
         else if (status.code === 'ready')
@@ -555,7 +557,12 @@
             out.line = doingText(w, status.task);
         else
             out.line = waitInfo(w, j, status.task).line;
-        if (status.task) {
+        if (status.code === 'waiting' && status.task) {
+            const info = waitInfo(w, j, status.task);
+            if (['person', 'resource'].includes(info?.cause))
+                out.extra = info.busy.replace(/\.$/, '');
+        }
+        if (status.task && !out.extra) {
             const lines = new Set([out.line]);
             for (const t of j.tasks.filter(t => !finished(t) && t !== status.task)) {
                 const info = waitInfo(w, j, t);
@@ -599,7 +606,7 @@
             const t = j.tasks.find(t => t.id === x.tid), keys = rejectedKeys(t), insurer = insurerKey(t, keys[0]), by = insurer ? company : cust;
             return { issue: x.state || x.text, why: `${x.stateDetail || x.detail} ${member(w, t.assignee)?.name || 'Ingen'} kan inte fortsätta med ${lower(t.name)}.`, answer: { question: `Har ${by} ändrat sitt besked om ${workObject(t)}?`, parts: [{ tid: t.id, keys }], keys, work: workObject(t), source: insurer ? (j.case?.company || 'Försäkringen') : (j.customer || 'Kunden'), by, payment: keys.includes('payment'), stopped: true } };
         }
-        const issue = { message: `${cust} väntar på svar`, invoice: 'Fakturan är inte skickad', draft: 'Arbetsordern är inte klar', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
+        const issue = { message: `${cust} väntar på svar`, invoice: 'Fakturan är inte skickad', draft: 'Jobbet är inte klart', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
         return { issue, why: x.type === 'price' ? `Prata med ${cust} innan arbetet fortsätter.` : x.detail };
     }
     /* Customer contact. The customer gets a link to a status page and can write to the workshop there. The conversation is saved on the job.
@@ -938,7 +945,8 @@
             return null;
         const item = concerns(w, j).filter(x => HINDERS.includes(x.type)).sort((a, b) => b.rank - a.rank)[0];
         if (item)
-            return { tone: ['stopped', 'problem'].includes(item.type) ? 'stopped' : 'waiting', title: item.issue, detail: item.why, item };
+            /* The heading is the same step as in Idag and Jobb. The problem is the first sentence under it. */
+            return { tone: ['stopped', 'problem'].includes(item.type) ? 'stopped' : 'waiting', title: item.text, detail: item.issue && item.issue !== item.text ? `${item.issue.replace(/\.$/, '')}. ${item.why}` : item.why, item };
         const status = displayStatus(w, j);
         if (status?.code !== 'waiting' || !status.task)
             return null;
@@ -1207,7 +1215,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

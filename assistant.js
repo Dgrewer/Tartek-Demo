@@ -245,7 +245,7 @@
         }
         if (has(l, 'utkast', 'inte klar arbetsorder', 'arbetsorder', 'ofardig')) {
             const list = w.jobs.filter(j => j.stage === 'draft');
-            return { text: listOr(list.map(j => `• ${carLine(j)} · arbetsordern är inte färdig`), 'Inga utkast.'), buttons: list.slice(0, 3).map(openJob) };
+            return { text: listOr(list.map(j => `• ${carLine(j)} · jobbet är inte färdigt`), 'Inga utkast.'), buttons: list.slice(0, 3).map(openJob) };
         }
         if (has(l, 'hur manga', 'antal', 'statistik', 'siffror', 'sammanfatt', 'oversikt', 'hur ser det ut', 'hur gar det')) {
             const m = D.metrics(w);

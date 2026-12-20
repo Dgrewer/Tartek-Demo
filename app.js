@@ -322,7 +322,9 @@
             const body = `<div class="panel today-list">${list.map(todayRow).join('')}</div>`;
             if (mobile && b >= 4)
                 return foldCard(b === 4 ? 'tomorrow' : 'later', title, list.length, listText(list.map(r => r.jobId ? getJob(r.jobId).car : r.main.text)), body);
-            return `<section class="today-group">${groupTitle(title, list.length, b <= 2 ? 'late' : '')}${body}</section>`;
+            /* The car in Börja här counts in its group too, so the number matches the side panel and Jobb. */
+            const inStart = first && first.bucket === b && first.jobId && b === 1;
+            return `<section class="today-group">${groupTitle(title, list.length + (inStart ? 1 : 0), b <= 2 ? 'late' : '')}${inStart ? `<p class="group-note">${esc(getJob(first.jobId).car)} står i Börja här.</p>` : ''}${body}</section>`;
         }).join('');
         const out = D.deliveriesToday(w()), crew = D.workshopNow(w(), me);
         const outPanel = mobile ? '' : `<section class="side-section">${groupTitle('Lämnas ut idag', out.length)}<div class="panel today-list">${out.length ? out.map(j => `<button type="button" class="side-row" data-act="open-job" data-id="${attr(j.id)}"><span class="line-main">${vehicle(j)}</span>${statusBadge(jobStatus(j))}</button>`).join('') : '<p class="empty">Inga bilar ska lämnas ut idag.</p>'}</div></section>`;
@@ -341,7 +343,7 @@
     }
     /* V3 Jobb (bild 1): grouped by the same status as in every other view, one row per car. */
     const JOB_GROUPS = ['stopped', 'waiting', 'ready', 'running', 'done'];
-    const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', j => !D.closed(j) && j.due <= D.day()], invoice: ['Fakturera', j => j.stage === 'delivered'] };
+    const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', D.deliversToday], invoice: ['Fakturera', j => j.stage === 'delivered'] };
     const isFinal = j => ['closed', 'invoiced'].includes(j.stage);
     /* Finished jobs stay in the list for 30 days. Older ones are found by searching. */
     const finalDay = j => j.invoice?.date || j.delivered || (j.history?.[0]?.at ? D.localDay(j.history[0].at) : j.due);
@@ -388,11 +390,13 @@
         const who = j.customer || 'Kund ej angiven';
         if (j.stage === 'closed')
             return `${who}. Avslutad utan reparation.`;
+        /* The same words as the date on the right in Idag and Jobb, with the date after for certainty. */
+        const rel = d => D.dayText(d).toLowerCase(), when = d => [D.day(), D.day(1)].includes(d) ? rel(d) : `${/sen$/.test(rel(d)) ? 'för ' : ''}${rel(d)}, ${weekdayShort(d)}`;
         if (D.closed(j))
-            return `${who}. Bilen lämnades ut ${dayMonth(j.delivered || D.day())}.`;
+            return `${who}. Lämnades ut ${D.dayText(j.delivered || D.day()) === 'Idag' ? 'idag' : when(j.delivered || D.day())}.`;
         if (j.due < D.day())
-            return `${who}. Skulle lämnats ut ${weekdayShort(j.due)}.`;
-        return `${who}. Lämnas ut ${j.due === D.day() ? 'idag' : j.due === D.day(1) ? 'imorgon' : weekdayShort(j.due)}.`;
+            return `${who}. Skulle ha lämnats ut ${when(j.due)}.`;
+        return `${who}. Lämnas ut ${when(j.due)}.`;
     }
     function flowBar(j) { const step = D.flowStep(j); return `<ol class="flow" aria-label="Var bilen är i flödet">${D.FLOW.map((n, i) => `<li class="${i <= step ? 'reached' : ''}${i === step ? ' now' : ''}"${i === step ? ' aria-current="step"' : ''}><span class="flow-bar" aria-hidden="true"></span>${n}</li>`).join('')}</ol>`; }
     const menuItem = (label, act, opts = {}) => btn(label, act, { ...opts, class: 'menu-item' });
@@ -1134,7 +1138,7 @@
         const list = `<ul class="cust-work">${asks.map(x => `<li>${ic('tool', 'sm')}<span>${esc(x.name)}${x.extra ? '<span class="why"> · upptäckt under arbetet</span>' : ''}</span></li>`).join('')}</ul>`;
         const tids = asks.map(x => x.id).join(',');
         return `<section class="cust-card cust-approve" aria-labelledby="cust-approve-title"><span class="cust-label">Ditt besked</span><h2 id="cust-approve-title">Vill du att vi gör ${asks.length === 1 ? 'det här' : 'det här arbetet'}?</h2>${list}${priceLine}`
-            + `<form id="cust-approve" class="cust-form" data-token="${attr(token)}" data-tids="${attr(tids)}"><label class="field"><span>Ditt namn, som signatur</span><input name="name" autocomplete="name" maxlength="80" value="" placeholder="${attr(j.customer || 'För- och efternamn')}"></label>${check('agree', 'yes', price ? 'Jag godkänner arbetet och priset.' : 'Jag godkänner arbetet.')}<div class="form-error" role="alert"></div><div class="cust-approve-foot"><button type="submit" class="btn primary">${ic('check')}Godkänn och signera</button>${btn('Nej tack', 'cust-no', { class: 'ghost' })}</div></form></section>`;
+            + `<form id="cust-approve" class="cust-form" data-token="${attr(token)}" data-tids="${attr(tids)}"><label class="field"><span>Ditt namn, som signatur</span><input name="name" autocomplete="name" maxlength="80" value="" placeholder="Skriv ditt för- och efternamn"></label>${check('agree', 'yes', price ? 'Jag godkänner arbetet och priset.' : 'Jag godkänner arbetet.')}<div class="form-error" role="alert"></div><div class="cust-approve-foot"><button type="submit" class="btn primary">${ic('check')}Godkänn och signera</button>${btn('Nej tack', 'cust-no', { class: 'ghost' })}</div></form></section>`;
     }
     /* Before and after photos the workshop has chosen to show. */
     function custPhotos(j) {
@@ -1581,7 +1585,7 @@
                     invoice(j);
                     break;
                 case 'close-job':
-                    showModal('Avsluta utan full reparation', `<p style="margin-bottom:12px">Öppna reparationsmoment avbryts. Redan utfört arbete och historik bevaras. Hantera eventuella återstående ekonomiska eller säkerhetsmässiga frågor utanför demon.</p>${field('Orsak till avslut', textArea('reason', '', 'required'), true)}`, fd => formCommit((cw, a) => D.setStage(cw, a, id, 'closed', { reason: formValue(fd, 'reason') }), 'Jobbet är avslutat.'), 'Avsluta jobb');
+                    showModal('Avsluta utan reparation', `<p style="margin-bottom:12px">Öppna reparationsmoment avbryts. Redan utfört arbete och historik bevaras. Hantera eventuella återstående ekonomiska eller säkerhetsmässiga frågor utanför demon.</p>${field('Orsak till avslut', textArea('reason', '', 'required'), true)}`, fd => formCommit((cw, a) => D.setStage(cw, a, id, 'closed', { reason: formValue(fd, 'reason') }), 'Jobbet är avslutat utan reparation.'), 'Avsluta utan reparation');
                     break;
                 default: throw Error('Åtgärden är inte tillgänglig.');
             }

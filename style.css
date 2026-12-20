@@ -832,3 +832,5 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 .swipe-back.show { opacity: 1; transition: background-color .15s; }
 .swipe-back.ready { background: #ffb066; }
 @media (prefers-reduced-motion: reduce) { .swipe-back, .swipe-back.show { transition: none; } }
+/* A short line under a group heading on Idag, for example that one of its cars stands in Börja här. */
+.group-note { margin: -8px 0 10px; font-size: 1rem; font-weight: 500; color: var(--muted); }
