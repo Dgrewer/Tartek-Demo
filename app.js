@@ -100,6 +100,48 @@
     let lead = '';
     const leadId = () => { const m = D.member(w(), lead); return m?.role === 'admin' ? m.id : D.owner(w()).id; };
     function openJob(id) { getJob(id); jobId = id; view = 'job'; render(); window.scrollTo(0, 0); }
+    /* Back one step: the job card, Inställningar, the assistant and every open window get their own place in the browser history.
+       The phone's back gesture, swipe back in Safari and the custom edge swipe all go back the same way: a window closes first, then the page before. */
+    const SUB_VIEWS = ['job', 'settings', 'assistant'];
+    let closeFromPop = false, skipPop = 0, pushAfterBack = false;
+    const navState = () => ({ tartek: true, view, jobId, depth: history.state?.depth || 0 });
+    function track() {
+        if (showComponents || onCustomerPage())
+            return;
+        const s = history.state;
+        if (!s?.tartek) { history.replaceState(navState(), ''); return; }
+        if (s.modal || skipPop || (s.view === view && s.jobId === jobId))
+            return;
+        if (SUB_VIEWS.includes(view))
+            history.pushState({ tartek: true, view, jobId, depth: (s.depth || 0) + 1, from: { view: s.view, jobId: s.jobId } }, '');
+        else
+            history.replaceState({ tartek: true, view, jobId, depth: s.depth || 0 }, '');
+    }
+    function pushModalEntry() {
+        if (showComponents)
+            return;
+        if (skipPop) { pushAfterBack = true; return; }
+        history.pushState({ ...(history.state || {}), modal: true, href: location.href }, '');
+    }
+    /* The arrow at the top of the job card and of Mer's pages goes back in the history when that is where it points, so the history stays in step. */
+    function backTo(target) {
+        if (!onCustomerPage() && history.state?.from?.view === target && !modal.open)
+            history.back();
+        else
+            setView(target);
+    }
+    function goBack() {
+        if (modal.open) {
+            if (!modalLocked)
+                closeModal();
+            return true;
+        }
+        if (!onCustomerPage() && (history.state?.depth || 0) > 0) {
+            history.back();
+            return true;
+        }
+        return false;
+    }
     function changeWorkspace(id) { if (id === state.active)
         return; if (!state.workspaces.some(x => x.id === id))
         return; const old = state.active; state.active = id; try {
@@ -163,6 +205,7 @@
         hydratePhotos();
         if (view === 'plan')
             planAfterRender();
+        track();
         setTimeout(noticeCheck);
     }
     /* Notices: a bell at the top right with a red dot while something is unread. */
@@ -463,7 +506,7 @@
             return '<div class="panel empty">Detta jobb är inte tilldelat dig.</div>';
         const open = !D.closed(j), done = j.tasks.filter(t => t.status === 'done').length, tasks = isAdmin ? j.tasks : j.tasks.filter(t => t.assignee === employee);
         const jobMenu = isAdmin && open ? menu('Fler val för jobbet', [menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem(j.share?.sent ? 'Skicka statuslänken igen' : 'Skicka statuslänk', 'cust-link', { id: j.id, icon: 'chat' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })]) : '';
-        const bar = `<div class="job-bar"><div class="job-bar-start"><span class="job-brand">${brand(true)}</span><button type="button" class="back" data-act="nav" data-extra="${isAdmin ? 'jobs' : 'mine'}">${ic('back')} ${isAdmin ? 'Jobb' : 'Mina jobb'}</button></div><div class="job-bar-end"><span class="job-bell">${bell()}</span>${jobMenu}</div></div>`;
+        const bar = `<div class="job-bar"><div class="job-bar-start"><span class="job-brand">${brand(true)}</span><button type="button" class="back" data-act="back" data-extra="${isAdmin ? 'jobs' : 'mine'}">${ic('back')} ${isAdmin ? 'Jobb' : 'Mina jobb'}</button></div><div class="job-bar-end"><span class="job-bell">${bell()}</span>${jobMenu}</div></div>`;
         const head = `<header class="job-hero">${vehicle(j, 'heading')}<p class="job-due">${esc(dueLine(j))}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
         const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${momentCards(j, tasks, isAdmin)}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
         const side = isAdmin ? jobRowsAdmin(j) : `<div class="info-rows">${infoRow(j.id + ':photo', 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`)}</div>`;
@@ -588,10 +631,10 @@
         const rows = w().jobs.filter(j => !D.closed(j)).flatMap(j => j.tasks.filter(t => !D.finished(t)).map(t => [`${j.id}|${t.id}`, `${j.car} ${j.reg} · ${t.name} · ${name(t.assignee)}, ${D.relDay(t.date)} ${t.time}`]));
         showModal('Planera moment', rows.length ? fields([field('Vilket moment?', select('pick', [['', 'Välj moment'], ...rows], '', 'required'), true)]) : '<p>Det finns inga öppna moment att planera.</p>', fd => { const [jid, tid] = String(fd.get('pick') || '').split('|'), j = getJob(jid), t = j?.tasks.find(x => x.id === tid); D.ensure(t, 'Välj ett moment.'); modal.addEventListener('close', () => setTimeout(() => assign(j, t)), { once: true }); }, 'Fortsätt');
     }
-    function settingsView() { const cw = w(); return `<button type="button" class="back" data-act="nav" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Inställningar</h1><p>Det du ändrar här gäller hela arbetsplatsen.</p></div>${btn('Ny arbetsplats', 'new-workspace', { class: 'primary', icon: 'plus' })}</div><div class="settings-grid"><section class="panel panel-pad"><div class="queue-head"><h2>Företagsprofil</h2>${btn('Ändra', 'profile', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Företag', cw.name], ['Ägare', D.owner(cw).name], ['Kontakt', cw.contact], ['Aktiva arbetsområden', cw.modules.filter(x => x !== 'insurance').map(areaName).join(', ') || 'Grundplattform']])}<p class="muted small">Arbetsplatserna hålls isär i demon. Det finns ingen riktig inloggning eller behörighet än.</p></section><section class="panel panel-pad"><h2>Verksamhetsområden</h2><p class="small muted" style="margin:8px 0">Välj vad ni arbetar med. Allt hamnar på samma jobb och på Idag.</p>${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => `<label class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${id === 'insurance' ? 'Besked och finansiering' : esc(m.templates.join(', '))}</span></span><input type="checkbox" class="switch" data-change="module" data-extra="${id}" ${cw.modules.includes(id) ? 'checked' : ''} aria-label="Aktivera ${attr(m.name)}"></label>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Personal</h2>${btn('Lägg till', 'new-member', { class: 'smallbtn', icon: 'plus' })}</div>${cw.members.map(m => `<div class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${m.id === D.owner(cw).id ? 'Ägare · arbetsledare' : m.role === 'admin' ? 'Arbetsledare' : m.noApp ? 'Medarbetare · utan app' : 'Medarbetare'}</span></span>${m.role !== 'admin' || D.isOwner(cw, actor()) || m.id === actor().id ? btn('Ändra', 'edit-member', { id: m.id, class: 'smallbtn', icon: 'edit' }) : ''}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Momentmallar & resurser</h2>${btn('Resurs', 'new-resource', { class: 'smallbtn', icon: 'plus' })}</div>${['core', ...cw.modules.filter(x => x !== 'insurance')].map(id => `<div class="setting-row"><span><strong>${areaName(id)}</strong><br><span class="small muted">${esc((cw.templates[id] || D.MODULES[id].templates).join(', '))}</span></span>${btn('Mallar', 'templates', { id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}${cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core').map(r => `<div class="setting-row"><span><strong>${esc(r.name)}</strong><br><span class="small muted">Resurs · ${esc(areaName(r.area))}</span></span>${btn('Ändra', 'edit-resource', { id: r.id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Prisgrund för nya jobb</h2>${btn('Ändra', 'defaults', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Exempelgräns', cw.settings.percent + ' %'], ['Högsta tillägg', money(cw.settings.cap)], ['Avtalsreferens', cw.settings.terms]])}<p class="small muted">Sparade order ändras inte retroaktivt. Kontrollera faktisk avtalsgrund före skarp drift.</p></section><section class="panel panel-pad"><div class="queue-head"><h2>Flytta in jobb från Excel</h2>${btn('Läs in', 'jobs-import', { class: 'smallbtn', icon: 'upload' })}</div><p class="small muted">Har ni pågående jobb i Excel eller en CSV-fil? Läs in dem, så blir varje rad ett jobb som utkast. Du ser allt innan något sparas.</p></section><section class="panel panel-pad"><h2>Demodata & säkerhetskopia</h2><p class="small muted" style="margin:9px 0 13px">Endast den här arbetsplatsen, inklusive lokalt sparade bilder. Ingen synk eller garanterad beständighet.</p><div class="btn-row">${btn('Exportera', 'export', { icon: 'download', class: 'smallbtn' })}${btn('Importera', 'import', { icon: 'upload', class: 'smallbtn' })}${btn('Återställ demo', 'reset', { icon: 'refresh', class: 'danger smallbtn' })}</div></section></div>`; }
+    function settingsView() { const cw = w(); return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Inställningar</h1><p>Det du ändrar här gäller hela arbetsplatsen.</p></div>${btn('Ny arbetsplats', 'new-workspace', { class: 'primary', icon: 'plus' })}</div><div class="settings-grid"><section class="panel panel-pad"><div class="queue-head"><h2>Företagsprofil</h2>${btn('Ändra', 'profile', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Företag', cw.name], ['Ägare', D.owner(cw).name], ['Kontakt', cw.contact], ['Aktiva arbetsområden', cw.modules.filter(x => x !== 'insurance').map(areaName).join(', ') || 'Grundplattform']])}<p class="muted small">Arbetsplatserna hålls isär i demon. Det finns ingen riktig inloggning eller behörighet än.</p></section><section class="panel panel-pad"><h2>Verksamhetsområden</h2><p class="small muted" style="margin:8px 0">Välj vad ni arbetar med. Allt hamnar på samma jobb och på Idag.</p>${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => `<label class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${id === 'insurance' ? 'Besked och finansiering' : esc(m.templates.join(', '))}</span></span><input type="checkbox" class="switch" data-change="module" data-extra="${id}" ${cw.modules.includes(id) ? 'checked' : ''} aria-label="Aktivera ${attr(m.name)}"></label>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Personal</h2>${btn('Lägg till', 'new-member', { class: 'smallbtn', icon: 'plus' })}</div>${cw.members.map(m => `<div class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${m.id === D.owner(cw).id ? 'Ägare · arbetsledare' : m.role === 'admin' ? 'Arbetsledare' : m.noApp ? 'Medarbetare · utan app' : 'Medarbetare'}</span></span>${m.role !== 'admin' || D.isOwner(cw, actor()) || m.id === actor().id ? btn('Ändra', 'edit-member', { id: m.id, class: 'smallbtn', icon: 'edit' }) : ''}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Momentmallar & resurser</h2>${btn('Resurs', 'new-resource', { class: 'smallbtn', icon: 'plus' })}</div>${['core', ...cw.modules.filter(x => x !== 'insurance')].map(id => `<div class="setting-row"><span><strong>${areaName(id)}</strong><br><span class="small muted">${esc((cw.templates[id] || D.MODULES[id].templates).join(', '))}</span></span>${btn('Mallar', 'templates', { id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}${cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core').map(r => `<div class="setting-row"><span><strong>${esc(r.name)}</strong><br><span class="small muted">Resurs · ${esc(areaName(r.area))}</span></span>${btn('Ändra', 'edit-resource', { id: r.id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Prisgrund för nya jobb</h2>${btn('Ändra', 'defaults', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Exempelgräns', cw.settings.percent + ' %'], ['Högsta tillägg', money(cw.settings.cap)], ['Avtalsreferens', cw.settings.terms]])}<p class="small muted">Sparade order ändras inte retroaktivt. Kontrollera faktisk avtalsgrund före skarp drift.</p></section><section class="panel panel-pad"><div class="queue-head"><h2>Flytta in jobb från Excel</h2>${btn('Läs in', 'jobs-import', { class: 'smallbtn', icon: 'upload' })}</div><p class="small muted">Har ni pågående jobb i Excel eller en CSV-fil? Läs in dem, så blir varje rad ett jobb som utkast. Du ser allt innan något sparas.</p></section><section class="panel panel-pad"><h2>Demodata & säkerhetskopia</h2><p class="small muted" style="margin:9px 0 13px">Endast den här arbetsplatsen, inklusive lokalt sparade bilder. Ingen synk eller garanterad beständighet.</p><div class="btn-row">${btn('Exportera', 'export', { icon: 'download', class: 'smallbtn' })}${btn('Importera', 'import', { icon: 'upload', class: 'smallbtn' })}${btn('Återställ demo', 'reset', { icon: 'refresh', class: 'danger smallbtn' })}</div></section></div>`; }
     /* The assistant: questions in your own words, typed or spoken. Answers come from the workspace in the app. */
     const chatButtons = list => list?.length ? `<div class="chat-actions">${list.map(b => btn(b.label, b.act, { id: b.id, tid: b.tid, extra: b.extra, class: 'smallbtn' })).join('')}</div>` : '';
-    function assistantView() { const m = D.metrics(w()); return `<button type="button" class="back" data-act="nav" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Din assistent</h1><p>Fråga med egna ord, skriv eller prata. Håll in loggan eller tryck på mikrofonen.</p></div></div><div class="panel chat-surface"><div class="assistant-badge">${ic('spark')} <span><strong>Demoassistent</strong> · svarar från appens data</span></div><div class="chat-log" aria-live="polite"><div class="chat-message">Hej ${esc(name(leadId()))}! Du har ${m.active} aktiva jobb, ${m.today} ${m.today === 1 ? 'bil som lämnas' : 'bilar som lämnas'} ut idag och ${m.invoice} jobb att fakturera. Vad behöver du hjälp med?</div>${chat.map(x => `<div class="chat-message ${x.role === 'user' ? 'user' : ''}">${x.voice ? `<span class="chat-voice">${ic('mic', 'sm')} Sagt</span>` : ''}${esc(x.text)}${x.role === 'user' ? '' : chatButtons(x.buttons)}</div>`).join('')}${chatSuggestion ? `<div class="chat-message"><strong>Förslag: ${esc(chatSuggestion.text)}</strong><p class="small muted" style="margin:6px 0">Kontrollera och bekräfta innan något sparas.</p>${btn('Granska påminnelse', 'assistant-confirm', { class: 'primary smallbtn', icon: 'check' })} ${btn('Avstå', 'assistant-cancel', { class: 'smallbtn' })}</div>` : ''}</div><div class="chat-chips">${[...A.EXAMPLES.filter(q => w().modules.includes('insurance') || !/försäkring/i.test(q)), 'Påminn mig att följa upp kunden'].map(q => btn(q, 'ask', { extra: q, class: 'smallbtn' })).join('')}</div><form id="chat-form" class="chat-form"><input name="question" placeholder="Skriv en fråga eller påminnelse…" required aria-label="Fråga assistenten" autocomplete="off"><button class="btn mic-btn" type="button" data-act="listen" aria-label="Prata med assistenten">${ic('mic')}</button><button class="btn primary" type="submit" aria-label="Skicka">${ic('arrow')}</button></form></div><div class="notice info" style="max-width:790px">${ic('lock', 'sm')} Assistenten skickar ingen data från appen och fattar inga beslut. Ändringar öppnas i vanliga dialoger och sparas först när du bekräftar. Talet blir text i webbläsarens egen taligenkänning, som kan skicka ljudet till Apple eller Google.</div>`; }
+    function assistantView() { const m = D.metrics(w()); return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Din assistent</h1><p>Fråga med egna ord, skriv eller prata. Håll in loggan eller tryck på mikrofonen.</p></div></div><div class="panel chat-surface"><div class="assistant-badge">${ic('spark')} <span><strong>Demoassistent</strong> · svarar från appens data</span></div><div class="chat-log" aria-live="polite"><div class="chat-message">Hej ${esc(name(leadId()))}! Du har ${m.active} aktiva jobb, ${m.today} ${m.today === 1 ? 'bil som lämnas' : 'bilar som lämnas'} ut idag och ${m.invoice} jobb att fakturera. Vad behöver du hjälp med?</div>${chat.map(x => `<div class="chat-message ${x.role === 'user' ? 'user' : ''}">${x.voice ? `<span class="chat-voice">${ic('mic', 'sm')} Sagt</span>` : ''}${esc(x.text)}${x.role === 'user' ? '' : chatButtons(x.buttons)}</div>`).join('')}${chatSuggestion ? `<div class="chat-message"><strong>Förslag: ${esc(chatSuggestion.text)}</strong><p class="small muted" style="margin:6px 0">Kontrollera och bekräfta innan något sparas.</p>${btn('Granska påminnelse', 'assistant-confirm', { class: 'primary smallbtn', icon: 'check' })} ${btn('Avstå', 'assistant-cancel', { class: 'smallbtn' })}</div>` : ''}</div><div class="chat-chips">${[...A.EXAMPLES.filter(q => w().modules.includes('insurance') || !/försäkring/i.test(q)), 'Påminn mig att följa upp kunden'].map(q => btn(q, 'ask', { extra: q, class: 'smallbtn' })).join('')}</div><form id="chat-form" class="chat-form"><input name="question" placeholder="Skriv en fråga eller påminnelse…" required aria-label="Fråga assistenten" autocomplete="off"><button class="btn mic-btn" type="button" data-act="listen" aria-label="Prata med assistenten">${ic('mic')}</button><button class="btn primary" type="submit" aria-label="Skicka">${ic('arrow')}</button></form></div><div class="notice info" style="max-width:790px">${ic('lock', 'sm')} Assistenten skickar ingen data från appen och fattar inga beslut. Ändringar öppnas i vanliga dialoger och sparas först när du bekräftar. Talet blir text i webbläsarens egen taligenkänning, som kan skicka ljudet till Apple eller Google.</div>`; }
     function ask(q, voice = false) { q = String(q || '').trim(); if (!q)
         return; chat.push({ role: 'user', text: q, voice }); chatSuggestion = null; const r = A.answer(w(), q); chatSuggestion = r.suggestion || null; chat.push({ role: 'assistant', text: r.text, buttons: r.buttons || [] }); if (view !== 'assistant') {
         view = 'assistant';
@@ -703,8 +746,10 @@
         if (!opts.cls)
             answerContext = null;
         document.querySelector('#modal-content').innerHTML = `<div class="dialog-head"><h2 id="modal-title">${opts.head || esc(title)}</h2>${opts.locked ? '' : `<button type="button" class="iconbtn" data-act="close-modal" aria-label="Stäng">${ic('close')}</button>`}</div><form id="dialog-form" class="dialog-body ${opts.cls || ''}">${body}<div class="form-error" role="alert"></div>${opts.foot || `<div class="dialog-foot">${btn('Avbryt', 'close-modal', { class: 'ghost' })}${handler ? `<button type="submit" class="btn primary">${esc(submit)}</button>` : ''}</div>`}</form>`;
-        if (!modal.open)
+        if (!modal.open) {
             modal.showModal();
+            pushModalEntry();
+        }
     }
     function closeModal() { if (modal.open)
         modal.close(); modalHandler = null; }
@@ -1235,6 +1280,10 @@
                 closeModal();
                 return;
             }
+            if (act === 'back') {
+                backTo(extra);
+                return;
+            }
             if (act === 'nav') {
                 if (extra === 'more' && view !== 'more')
                     beforeMore = { view, jobId };
@@ -1718,7 +1767,48 @@
     finally {
         submit.disabled = false;
     } });
-    modal.addEventListener('close', () => { if (recog) { recog.abort(); recog = null; } modalHandler = null; modalLocked = false; setTimeout(noticeCheck); });
+    modal.addEventListener('close', () => { if (recog) { recog.abort(); recog = null; } modalHandler = null; modalLocked = false;
+        /* Closed with a button or Esc: take the window's place in the history away too. */
+        if (closeFromPop)
+            closeFromPop = false;
+        else if (history.state?.modal && history.state.href === location.href) {
+            skipPop++;
+            history.back();
+        }
+        setTimeout(noticeCheck); });
+    addEventListener('popstate', e => {
+        if (skipPop) {
+            skipPop--;
+            if (pushAfterBack && modal.open)
+                history.pushState({ ...(history.state || {}), modal: true, href: location.href }, '');
+            pushAfterBack = false;
+            if (!modal.open)
+                track();
+            return;
+        }
+        if (modal.open) {
+            if (modalLocked) {
+                history.pushState({ ...(history.state || {}), modal: true, href: location.href }, '');
+                return;
+            }
+            closeFromPop = true;
+            closeModal();
+            const s = e.state;
+            if (!s?.tartek || (s.view === view && s.jobId === jobId))
+                return;
+        }
+        const s = e.state;
+        if (!s?.tartek || onCustomerPage())
+            return;
+        view = s.view;
+        jobId = s.jobId || '';
+        if (view === 'job' && !w().jobs.some(j => j.id === jobId)) {
+            view = role === 'admin' ? 'jobs' : 'mine';
+            jobId = '';
+        }
+        render();
+        window.scrollTo(0, 0);
+    });
     modal.addEventListener('cancel', e => { if (modalLocked) e.preventDefault(); });
     addEventListener('hashchange', () => { custThanks = false; custSigned = ''; closeModal(); render(); window.scrollTo(0, 0); });
     /* A message written in another tab, for example on the customer's page, shows up here without a reload. */
@@ -1731,6 +1821,54 @@
     if (typeof matchMedia === 'function')
         matchMedia('(max-width: 820px)').addEventListener?.('change', () => { if (view === 'overview' && !modal.open)
             render(); });
+    /* Swipe back from the left edge. Safari and Android have their own back gesture, which goes through the history above.
+       The app saved to the iPhone home screen has none, so there the app follows the finger itself: an arrow comes in from the edge, and letting go past it goes back one step or closes the window. */
+    const swipeHome = () => navigator.standalone === true || document.documentElement.dataset.swipe === 'on';
+    let swipe = null;
+    const swipeHint = document.createElement('div');
+    swipeHint.className = 'swipe-back';
+    swipeHint.setAttribute('aria-hidden', 'true');
+    swipeHint.innerHTML = ic('back');
+    document.body.append(swipeHint);
+    const SWIPE_EDGE = 28, SWIPE_GO = 80;
+    document.addEventListener('touchstart', e => {
+        swipe = null;
+        if (!swipeHome() || e.touches.length !== 1 || e.touches[0].clientX > SWIPE_EDGE || (modal.open && modalLocked))
+            return;
+        if (!modal.open && (onCustomerPage() || (history.state?.depth || 0) < 1))
+            return;
+        (modal.open ? modal : document.body).append(swipeHint);
+        swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false, t: Date.now() };
+    }, { passive: true });
+    document.addEventListener('touchmove', e => {
+        if (!swipe)
+            return;
+        const dx = e.touches[0].clientX - swipe.x, dy = e.touches[0].clientY - swipe.y;
+        if (!swipe.on) {
+            if (Math.abs(dy) > 12 && Math.abs(dy) > dx) { swipe = null; return; }
+            if (dx < 10)
+                return;
+            swipe.on = true;
+        }
+        e.preventDefault();
+        swipe.dx = Math.max(0, dx);
+        const p = Math.min(1, swipe.dx / SWIPE_GO);
+        swipeHint.style.transform = `translate(${Math.min(swipe.dx, SWIPE_GO) * .6 - 44}px, -50%) scale(${.7 + p * .3})`;
+        swipeHint.classList.add('show');
+        swipeHint.classList.toggle('ready', p >= 1);
+    }, { passive: false });
+    const swipeEnd = cancel => {
+        if (!swipe)
+            return;
+        const fast = swipe.dx > 40 && swipe.dx / Math.max(1, Date.now() - swipe.t) > .5, go = !cancel && swipe.on && (swipe.dx >= SWIPE_GO || fast);
+        swipe = null;
+        swipeHint.classList.remove('show', 'ready');
+        swipeHint.style.transform = '';
+        if (go)
+            goBack();
+    };
+    document.addEventListener('touchend', () => swipeEnd(false));
+    document.addEventListener('touchcancel', () => swipeEnd(true));
     try {
         if (!S.read())
             S.save(state);

@@ -827,3 +827,8 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 #toast.has-undo { display: flex; align-items: center; gap: 12px; }
 .toast-undo { min-height: 44px; padding: 0 14px; border-radius: 8px; background: #ffb066; color: #13303d; font: inherit; font-weight: 700; border: 0; cursor: pointer; }
 .toast-undo:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+/* Swipe back on the iPhone home-screen app: an arrow follows the finger in from the left edge. */
+.swipe-back { position: fixed; left: 0; top: 50%; z-index: 100; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #fff; color: #13303d; box-shadow: 0 4px 14px rgba(19, 48, 61, .25); transform: translate(-60px, -50%); opacity: 0; pointer-events: none; transition: transform .2s ease-out, opacity .2s ease-out, background-color .15s; }
+.swipe-back.show { opacity: 1; transition: background-color .15s; }
+.swipe-back.ready { background: #ffb066; }
+@media (prefers-reduced-motion: reduce) { .swipe-back, .swipe-back.show { transition: none; } }
