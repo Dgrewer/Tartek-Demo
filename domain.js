@@ -306,7 +306,21 @@
     }
     else if (!w.modules.includes(id))
         w.modules.push(id); w.log.unshift({ at: now(), text: `${MODULES[id].name}: ${enabled ? 'aktiverad' : 'avaktiverad'}` }); }
-    function createWorkspace(name, person, mods = []) { const id = uid(), adminId = uid(); return { id, name: name.trim(), contact: '', modules: mods.filter(m => m !== 'core' && Object.hasOwn(MODULES, m)), members: [{ id: adminId, name: person.trim(), role: 'admin', owner: true }], resources: [], templates: {}, settings: { percent: 15, cap: 2000, terms: 'Exempelvillkor – verifiera avtal' }, jobs: [], reminders: [], log: [], notes: [] }; }
+    /* The owner may write a full name, for example "Fredrik Johansson". It is kept as written, and the app shows only the first name, so it fits in buttons and lists. */
+    const FULL_NAME_MAX = 60, FIRST_NAME_MAX = 16;
+    function setFullName(m, full) {
+        full = String(full || '').trim().replace(/\s+/g, ' ');
+        ensure(full, 'Ange namn.');
+        ensure(full.length <= FULL_NAME_MAX, `Namnet får vara högst ${FULL_NAME_MAX} tecken.`);
+        const first = full.split(' ')[0];
+        ensure(first.length <= FIRST_NAME_MAX, `Förnamnet får vara högst ${FIRST_NAME_MAX} tecken.`);
+        m.name = first;
+        if (full !== first) m.fullName = full; else delete m.fullName;
+        return m;
+    }
+    const fullName = m => m?.fullName || m?.name || '';
+    function createWorkspace(name, person, mods = []) { const ws = newWorkspace(name, person, mods); setFullName(ws.members[0], person); return ws; }
+    function newWorkspace(name, person, mods = []) { const id = uid(), adminId = uid(); return { id, name: name.trim(), contact: '', modules: mods.filter(m => m !== 'core' && Object.hasOwn(MODULES, m)), members: [{ id: adminId, name: person.trim(), role: 'admin', owner: true }], resources: [], templates: {}, settings: { percent: 15, cap: 2000, terms: 'Exempelvillkor – verifiera avtal' }, jobs: [], reminders: [], log: [], notes: [] }; }
     function createJob(w, a, input) { requireAdmin(w, a); ensure(input.reg?.trim() && input.description?.trim(), 'Ange registreringsnummer och en kort beskrivning.'); const j = { id: uid(), reg: input.reg.trim().toUpperCase(), car: input.car?.trim() || 'Modell ej angiven', carColor: carColor(input.carColor), customer: input.customer?.trim() || '', contact: input.contact?.trim() || '', description: input.description.trim(), ownerId: a.id, created: day(), due: input.due || day(3), originalDue: input.due || day(3), followup: day(), stage: 'draft', tasks: [], case: null, price: { form: 'approx', base: 0, forecast: 0, percent: w.settings.percent, cap: w.settings.cap, terms: w.settings.terms }, parts: [], supplements: [], photos: [], history: [], messages: [], qc: false, labor: 0, material: 0 }; w.jobs.unshift(j); note(w, j, a, 'Arbetsorder snabbregistrerad.'); return j; }
     const minutes = t => { const [h, m] = (t.time || '08:00').split(':').map(Number); return h * 60 + m; };
     function conflicts(w, j, t) { return w.jobs.filter(x => !closed(x)).flatMap(x => x.tasks.filter(y => !finished(y) && y.id !== t.id && y.date === t.date && (y.assignee === t.assignee || t.resource && y.resource === t.resource) && minutes(t) < minutes(y) + y.minutes && minutes(y) < minutes(t) + t.minutes).map(y => ({ job: x.reg, task: y.name }))); }
@@ -1162,7 +1176,10 @@
         if (role === 'admin' || m?.role === 'admin')
             ensure(isOwner(w, a) || (m?.id === a.id && role === 'admin'), 'Endast ägaren får lägga till eller ändra arbetsledare.');
         const x = m || { id: uid() };
-        x.name = name;
+        if (m && m.id === owner(w).id)
+            setFullName(x, name);
+        else
+            x.name = name;
         x.role = role;
         if (role === 'admin' || app) delete x.noApp; else x.noApp = true;
         if (!m) w.members.push(x);
@@ -1190,7 +1207,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else
