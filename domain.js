@@ -439,7 +439,7 @@
         }
         return rows.sort((a, b) => a.bucket - b.bucket || a.date.localeCompare(b.date) || b.main.rank - a.main.rank);
     }
-    const BUCKETS = { 1: 'Ska lämnas ut idag', 2: 'Försenat', 3: 'Idag', 4: 'Imorgon', 5: 'Senare' };
+    const BUCKETS = { 1: 'Ska lämnas ut idag', 2: 'Borde ha gjorts', 3: 'Gör idag', 4: 'Gör imorgon', 5: 'Senare' };
     const STATUS_ORDER = ['done', 'running', 'ready', 'waiting', 'stopped', 'draft'];
     function workshopNow(w, personId) {
         const pick = ['running', 'stopped', 'ready', 'waiting'];
