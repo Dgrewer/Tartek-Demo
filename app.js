@@ -278,6 +278,10 @@
     const JOB_GROUPS = ['stopped', 'waiting', 'ready', 'running', 'done'];
     const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', j => !D.closed(j) && j.due <= D.day()], invoice: ['Fakturera', j => j.stage === 'delivered'] };
     const isFinal = j => ['closed', 'invoiced'].includes(j.stage);
+    /* Finished jobs stay in the list for 30 days. Older ones are found by searching. */
+    const finalDay = j => j.invoice?.date || j.delivered || (j.history?.[0]?.at ? D.localDay(j.history[0].at) : j.due);
+    const oldFinal = j => isFinal(j) && finalDay(j) < D.day(-30);
+    const listed = j => !!query.trim() || !oldFinal(j);
     let personPicker = false;
     function matchesSearch(j) {
         const text = [j.reg, j.car, colorName(j), j.customer, j.description, j.case?.number, j.case?.company].join(' ').toLowerCase().replace(/\s/g, '');
@@ -285,7 +289,7 @@
             return false;
         return assigneeFilter === 'all' || j.ownerId === assigneeFilter || j.tasks.some(t => t.assignee === assigneeFilter);
     }
-    function filteredJobs() { const quick = (QUICK[filter] || QUICK.all)[1]; return w().jobs.filter(j => quick(j) && matchesSearch(j)); }
+    function filteredJobs() { const quick = (QUICK[filter] || QUICK.all)[1]; return w().jobs.filter(j => quick(j) && listed(j) && matchesSearch(j)); }
     const dayLabel = d => d === D.day() ? 'Idag' : d === D.day(1) ? 'Imorgon' : shortDate(d);
     function dueLabel(j) {
         const done = { delivered: 'Utlämnad', invoiced: 'Fakturerad', closed: 'Avslutad' }[j.stage];
@@ -303,16 +307,18 @@
     const carNames = list => listText(list.slice(0, 3).map(j => j.car)) + (list.length > 3 ? ` och ${list.length - 3} till` : '');
     function jobRows() {
         const list = filteredJobs().sort((a, b) => String(a.due).localeCompare(String(b.due)) || a.reg.localeCompare(b.reg));
+        const hidden = query.trim() || filter !== 'all' ? 0 : w().jobs.filter(oldFinal).length;
+        const older = hidden ? `<p class="why jobs-older">${hidden === 1 ? 'Ett avslutat jobb är äldre' : hidden + ' avslutade jobb är äldre'} än 30 dagar. Sök på registreringsnummer eller kund för att hitta ${hidden === 1 ? 'det' : 'dem'}.</p>` : '';
         if (!list.length)
-            return '<div class="panel empty">Inga jobb matchar.</div>';
+            return `<div class="panel empty">Inga jobb matchar.</div>${older}`;
         const by = code => list.filter(j => !isFinal(j) && D.displayStatus(w(), j)?.code === code);
         const groups = JOB_GROUPS.map(code => [code, by(code)]).filter(([, rows]) => rows.length).map(([code, rows]) => `<section class="job-group" aria-label="${attr(statusOf(code).label)}, ${rows.length}"><h2 class="job-group-head">${statusBadge(statusOf(code))}<span class="count">${rows.length}</span></h2><div class="panel today-list">${rows.map(jobRow).join('')}</div></section>`).join('');
         const fold = (key, title, rows) => rows.length ? foldCard(key, title, rows.length, carNames(rows), `<div class="today-list">${rows.map(jobRow).join('')}</div>`, !!query.trim()) : '';
-        return groups + fold('jobs-draft', 'Utkast', by('draft')) + fold('jobs-closed', 'Avslutade', list.filter(isFinal));
+        return groups + fold('jobs-draft', 'Utkast', by('draft')) + fold('jobs-closed', 'Avslutade', list.filter(isFinal)) + older;
     }
     function jobsView() {
         const all = w().jobs, person = assigneeFilter !== 'all', showPeople = personPicker || person;
-        const chips = Object.entries(QUICK).map(([key, [label, fn]]) => `<button type="button" class="chip${(QUICK[filter] ? filter : 'all') === key ? ' on' : ''}" data-act="job-filter" data-extra="${key}" aria-pressed="${(QUICK[filter] ? filter : 'all') === key}">${label} <span class="count">${all.filter(fn).length}</span></button>`).join('');
+        const chips = Object.entries(QUICK).map(([key, [label, fn]]) => `<button type="button" class="chip${(QUICK[filter] ? filter : 'all') === key ? ' on' : ''}" data-act="job-filter" data-extra="${key}" aria-pressed="${(QUICK[filter] ? filter : 'all') === key}">${label} <span class="count">${all.filter(j => fn(j) && !oldFinal(j)).length}</span></button>`).join('');
         const people = showPeople ? `<div class="chip-row" role="group" aria-label="Visa jobb för en person">${[['all', 'Alla'], ...w().members.map(m => [m.id, m.name])].map(([id, n]) => `<button type="button" class="chip${assigneeFilter === id ? ' on' : ''}" data-act="person-filter" data-extra="${attr(id)}" aria-pressed="${assigneeFilter === id}">${esc(n)}</button>`).join('')}</div>` : '';
         return `<div class="page-head jobs-head"><div><h1>Jobb</h1></div>${btn('Nytt jobb', 'new-job', { class: 'primary head-new', icon: 'plus' })}</div><div class="job-tools"><div class="search-row"><label class="search-wrap">${ic('search')}<input id="job-search" type="search" value="${attr(query)}" placeholder="Bil, regnummer eller kund" aria-label="Sök på bil, regnummer, färg eller kund"></label><button type="button" class="iconbtn person-toggle${person ? ' on' : ''}" data-act="person-picker" aria-expanded="${showPeople}" aria-label="Filtrera på person">${ic('users')}</button></div>${people}<div class="chip-row" role="group" aria-label="Snabbfilter">${chips}</div></div><div id="job-results" class="job-results">${jobRows()}</div>`;
     }

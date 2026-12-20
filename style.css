@@ -780,3 +780,4 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 @media (max-width: 520px) {
     .three-foot .foot-gap { display: none; }
 }
+.jobs-older { margin-top: 14px; font-size: 1rem; }
