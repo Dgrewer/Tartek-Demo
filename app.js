@@ -62,13 +62,33 @@
         return `<fieldset class="color-picker"${labelledBy ? ` aria-labelledby="${attr(labelledBy)}"` : ''}>${label}<div class="color-options">${choices.map(([id, [label]]) => `<label class="color-option"><input type="radio" name="carColor" value="${id}" ${id === selected ? 'checked' : ''}><span>${carSwatch(id)}${label}</span></label>`).join('')}</div></fieldset>`;
     }
     const areaName = x => D.MODULES[x]?.name || 'Allmänt';
-    function toast(msg, error = false) { const el = document.querySelector('#toast'); el.textContent = msg; el.className = 'show' + (error ? ' error' : ''); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.className = '', 4800); }
-    function commit(fn) { const clone = structuredClone(state), cw = clone.workspaces.find(x => x.id === clone.active); const result = fn(cw, actor(), clone); S.save(clone); state = clone; return result; }
+    /* Undo: the last saved change can be taken back for ten seconds from the toast, as long as nothing else has been saved since. Changes that reach the customer, photos and whole-workspace actions cannot be undone. */
+    let lastChange = null;
+    const NO_UNDO = /arbetsplats|säkerhetskopia|foto|statussida|statuslänk|skickat|sms/i;
+    function toast(msg, error = false, undo = false) { const el = document.querySelector('#toast'); el.textContent = msg; if (undo) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-undo'; b.dataset.undo = ''; b.textContent = 'Ångra'; el.append(' ', b);
+    } el.className = 'show' + (error ? ' error' : '') + (undo ? ' has-undo' : ''); clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.className = ''; if (undo && lastChange?.after === state) lastChange = null; }, undo ? 10000 : 4800); }
+    function commit(fn) { const before = state, clone = structuredClone(state), cw = clone.workspaces.find(x => x.id === clone.active); const result = fn(cw, actor(), clone); S.save(clone); state = clone; lastChange = { before, after: clone }; return result; }
+    function savedToast(msg) { const undo = !!lastChange && lastChange.after === state && !NO_UNDO.test(msg); if (!undo) lastChange = null; else lastChange.msg = msg; toast(msg, false, undo); }
+    function undoLast() {
+        const c = lastChange; lastChange = null;
+        if (!c || c.after !== state || c.before.active !== state.active) { toast('Det går inte att ångra längre.', true); return; }
+        const back = structuredClone(c.before), cw = back.workspaces.find(x => x.id === back.active), now = state.workspaces.find(x => x.id === state.active);
+        /* The change goes away, but the job history keeps a line saying it was undone. */
+        for (const j of cw.jobs) {
+            const after = now.jobs.find(x => x.id === j.id);
+            if (after && JSON.stringify(after) !== JSON.stringify(j))
+                D.note(cw, j, actor(), `Ångrade: ${c.msg.replace(/\.$/, '')}.`);
+        }
+        S.save(back); state = back;
+        if (jobId && !w().jobs.some(j => j.id === jobId)) { view = 'jobs'; jobId = ''; }
+        render(); toast('Ändringen är ångrad.');
+    }
     function mutate(fn, msg = 'Sparat') { try {
         const r = commit(fn);
         render();
         if (msg)
-            toast(msg);
+            savedToast(msg);
         return r;
     }
     catch (e) {
@@ -239,9 +259,11 @@
             return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span></div><h2 id="start-title">Inget väntar på dig just nu</h2><p class="why">Verkstaden har det den behöver.</p></section>`;
         const j = row.jobId && getJob(row.jobId), x = j ? D.nextStep(w(), j) : row.main;
         const second = j ? row.bucket === 1 ? btn('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }) : btn('Öppna jobbet', 'open-job', { id: j.id }) : '';
-        return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span>${j ? dueChip(j) : `<span class="start-when">${esc(startWhen(row))}</span>`}</div>${j ? `<button type="button" class="start-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'hero')}</button>` : ''}<h2 id="start-title">${esc(x.text)}</h2><p class="why">${esc(x.detail)}</p><div class="btn-row">${doButton(x, 'accent')}${second}</div></section>`;
+        return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span>${j ? dueChip(j) : `<span class="start-when">${esc(startWhen(row))}</span>`}</div>${j ? `<button type="button" class="start-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'hero')}</button>` : ''}${j && x.type === 'stopped' ? `<span class="start-flag">${stopFlag(x)}</span>` : ''}<h2 id="start-title">${esc(x.text)}</h2><p class="why">${esc(x.detail)}</p><div class="btn-row">${doButton(x, 'accent')}${second}</div></section>`;
     }
-    const stepText = x => `<span class="row-text"><strong class="todo">${esc(x.text)}</strong>${x.detail ? `<span class="why">${esc(x.detail.replace(/\.$/, ''))}</span>` : ''}</span>`;
+    /* A stopped car carries its status in icon and word, so the most serious state is never the quietest row. */
+    const stopFlag = x => x.type === 'stopped' ? `<span class="status-pill status-stopped row-flag" data-status="stopped">${ic('stop', 'sm')} Stoppad</span>` : '';
+    const stepText = (x, detail = x.detail) => `<span class="row-text">${stopFlag(x)}<strong class="todo">${esc(x.text)}</strong>${detail ? `<span class="why">${esc(detail.replace(/\.$/, ''))}</span>` : ''}</span>`;
     function todayRow(row) {
         const j = row.jobId && getJob(row.jobId), x = j ? D.nextStep(w(), j) : row.main;
         const act = j ? `data-act="open-job" data-id="${attr(j.id)}"` : `data-act="reminder-action" data-id="${attr(x.reminderId)}"`;
@@ -290,8 +312,10 @@
         return assigneeFilter === 'all' || j.ownerId === assigneeFilter || j.tasks.some(t => t.assignee === assigneeFilter);
     }
     function filteredJobs() { const quick = (QUICK[filter] || QUICK.all)[1]; return w().jobs.filter(j => quick(j) && listed(j) && matchesSearch(j)); }
+    /* In Jobb the heading is the same next step as in Idag. Where the group says the car can go or is going, the line under it names the task that decides that, so the row never contradicts its group. */
     function jobRow(j) {
-        return `<button type="button" class="today-row job-row" data-act="open-job" data-id="${attr(j.id)}"><span class="row-car">${vehicle(j)}</span>${dueChip(j)}${stepText(D.nextStep(w(), j))}</button>`;
+        const x = D.nextStep(w(), j), status = x.type !== 'status' && ['ready', 'running'].includes(jobStatus(j).code) ? D.jobSummary(w(), j).line : '', detail = status || x.detail;
+        return `<button type="button" class="today-row job-row" data-act="open-job" data-id="${attr(j.id)}"><span class="row-car">${vehicle(j)}</span>${dueChip(j)}${stepText(x, detail)}</button>`;
     }
     const statusOf = code => ({ code, ...D.DISPLAY_STATUS[code] });
     const carNames = list => listText(list.slice(0, 3).map(j => j.car)) + (list.length > 3 ? ` och ${list.length - 3} till` : '');
@@ -370,11 +394,12 @@
             const by = t.payer === 'insurance' && k !== 'order' ? 'Försäkringen' : 'Kunden';
             const code = valid ? 'ready' : refused ? 'stopped' : 'waiting';
             const answer = valid ? `${by} sa ja${d.signed ? ', signerat' : ''}` : refused ? d.decision === 'withdrawn' ? `${by} tog tillbaka` : `${by} sa nej` : pending ? 'Inte än' : 'Saknas';
-            return `<div class="approval-line status-${code}"><span>${ic(valid ? 'check' : refused ? 'stop' : 'clock', 'sm')} ${D.LABEL[k]}</span><span>${esc(answer)}</span></div>`;
+            /* What is in place stays quiet. Only what is missing or refused gets signal colour. */
+            return `<div class="approval-line ${valid ? 'approval-ok' : 'status-' + code}" data-status="${code}"><span>${ic(valid ? 'check' : refused ? 'stop' : 'clock', 'sm')} ${D.LABEL[k]}</span><span>${esc(answer)}</span></div>`;
         });
         return `<div class="approval-mini">${rows.join('')}</div>`;
     }
-    function momentCard(j, t, i, isAdmin) {
+    function momentCard(j, t, i, isAdmin, same = 0) {
         const info = D.waitInfo(w(), j, t), locked = D.closed(j) || D.finished(t), r = D.readiness(w(), j, t), ids = { id: j.id, tid: t.id };
         const pill = info ? statusBadge({ ...info, label: info.code === 'waiting' ? info.pill : info.label }) : '';
         const items = isAdmin && !locked ? [
@@ -388,7 +413,17 @@
         const own = !isAdmin && !locked && t.assignee === employee;
         const controls = own ? `<div class="moment-actions">${t.status === 'running' ? btn('Klar', 'task-done', { ...ids, class: 'primary', icon: 'check' }) : r.ready ? btn(t.status === 'paused' ? 'Återuppta' : 'Starta jobbet', 'task-start', { ...ids, class: 'accent', icon: 'play' }) : ''}${btn('Anmäl ett problem', 'task-problem', { ...ids, icon: 'flag' })}</div>` : '';
         const reason = !locked && info?.code === 'stopped' ? `<p class="moment-reason">${esc([info.line + '.', t.problem && !info.answerer ? t.problem : ''].join(' ').trim())}</p>` : '';
-        return `<article class="moment" id="task-${attr(t.id)}"><div class="moment-head"><div class="moment-name"><h3>${i + 1}. ${esc(t.name)}</h3><p class="why">${esc(name(t.assignee))}, ${esc(D.relDay(t.date))} ${esc(t.time)}</p></div>${menu('Fler val för ' + t.name, items)}</div>${pill}${t.status !== 'cancelled' && !D.finished(t) ? approvalsMini(t) : ''}${reason}${controls}</article>`;
+        return `<article class="moment" id="task-${attr(t.id)}"><div class="moment-head"><div class="moment-name"><h3>${i + 1}. ${esc(t.name)}</h3><p class="why">${esc(name(t.assignee))}, ${esc(D.relDay(t.date))} ${esc(t.time)}</p></div>${menu('Fler val för ' + t.name, items)}</div>${pill}${same ? `<p class="approval-same">${ic('check', 'sm')} Samma klartecken som moment ${same}.</p>` : t.status !== 'cancelled' && !D.finished(t) ? approvalsMini(t) : ''}${reason}${controls}</article>`;
+    }
+    /* Moments with exactly the same go-aheads show them once; the next ones point back instead of repeating three rows. */
+    function momentCards(j, tasks, isAdmin) {
+        const seen = new Map();
+        return tasks.map(t => {
+            const i = j.tasks.indexOf(t), mini = t.status !== 'cancelled' && !D.finished(t) ? approvalsMini(t) : '', same = mini && seen.get(mini) || 0;
+            if (mini && !same)
+                seen.set(mini, i + 1);
+            return momentCard(j, t, i, isAdmin, same);
+        }).join('');
     }
     function detailList(rows) { return `<dl class="detail-list">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl>`; }
     function infoRow(key, title, summary, body, openByDefault = false) { return `<details class="info-row" data-fold="${attr(key)}" ${(folds[key] ?? openByDefault) ? 'open' : ''}><summary><span class="fold-text"><strong class="info-title">${esc(title)}</strong><span class="why">${esc(summary)}</span></span>${ic('chev', 'fold-icon')}</summary><div class="info-body">${body}</div></details>`; }
@@ -430,7 +465,7 @@
         const jobMenu = isAdmin && open ? menu('Fler val för jobbet', [menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem(j.share?.sent ? 'Skicka statuslänken igen' : 'Skicka statuslänk', 'cust-link', { id: j.id, icon: 'chat' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })]) : '';
         const bar = `<div class="job-bar"><div class="job-bar-start"><span class="job-brand">${brand(true)}</span><button type="button" class="back" data-act="nav" data-extra="${isAdmin ? 'jobs' : 'mine'}">${ic('back')} ${isAdmin ? 'Jobb' : 'Mina jobb'}</button></div><div class="job-bar-end"><span class="job-bell">${bell()}</span>${jobMenu}</div></div>`;
         const head = `<header class="job-hero">${vehicle(j, 'heading')}<p class="job-due">${esc(dueLine(j))}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
-        const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${tasks.map(t => momentCard(j, t, j.tasks.indexOf(t), isAdmin)).join('')}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
+        const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${momentCards(j, tasks, isAdmin)}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
         const side = isAdmin ? jobRowsAdmin(j) : `<div class="info-rows">${infoRow(j.id + ':photo', 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`)}</div>`;
         return `${bar}<div class="job-layout"><div class="job-main">${head}${isAdmin ? notesTop(j) + customerAsk(j) + hinderBox(j) : ''}${work}</div><aside class="job-side" aria-label="Övrigt om jobbet">${side}</aside></div>`;
     }
@@ -673,7 +708,7 @@
     }
     function closeModal() { if (modal.open)
         modal.close(); modalHandler = null; }
-    function formCommit(fn, msg = 'Sparat') { commit(fn); render(); toast(msg); }
+    function formCommit(fn, msg = 'Sparat') { commit(fn); render(); savedToast(msg); }
     function localActor(a, extra) { if (!extra)
         return a; D.ensure(a.role === 'admin' && split && w().members.some(m => m.id === extra && m.role === 'employee'), 'Ogiltig demoroll.'); return { role: 'employee', id: extra }; }
     function requireJobAccess(cw, a, j) { D.ensure(!D.closed(j), 'Jobbet är avslutat.'); D.ensure(D.admin(cw, a) || (a.role === 'employee' && D.member(cw, a.id)?.role === 'employee' && j.tasks.some(t => t.assignee === a.id)), 'Jobbet är inte tilldelat dig.'); }
@@ -896,7 +931,9 @@
         cw.reminders = [];
         cw.log = [];
     } }, 'Arbetsplatsen återställd.'); chat = []; chatSuggestion = null; }, 'Återställ'); }
-    function nextAction(id, type, tid) { const j = getJob(id); if (view !== 'job' || jobId !== id)
+    /* A next step opens its dialog where Tarek is. From Idag he stays on Idag, so the next car comes up in Börja här once it is saved. Only a step without a dialog opens the job card. */
+    function nextAction(id, type, tid) { const j = getJob(id), dialog = ['message', 'answer', 'stopped', 'insurance', 'approval', 'supplement', 'invoice', 'price', 'qc', 'deliver', 'draft', 'part'].includes(type) || (type === 'problem' && tid);
+    if (!dialog && (view !== 'job' || jobId !== id))
         openJob(id); if (type === 'message')
         customerReply(j);
     else if (['answer', 'stopped'].includes(type))
@@ -932,7 +969,7 @@
     function qcDialog(j) { showModal('Kvalitetskontroll', `<p style="margin-bottom:10px">${esc(j.reg)} · Bekräfta att arbetet är kontrollerat och att bilen kan lämnas ut enligt verkstadens rutiner.</p>${check('ok', 'yes', 'Kvalitetskontroll genomförd.')}${field('Kontrollanteckning', textArea('note'), true)}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x) && x.tasks.length && x.tasks.every(t => t.status === 'done') && !x.supplements.some(s => s.status === 'new') && fd.get('ok') === 'yes', 'Slutför momenten och bekräfta kontrollen.'); x.qc = true; D.note(cw, x, a, 'Kvalitetskontroll klar. ' + formValue(fd, 'note')); }, 'Kvalitetskontroll klar.'), 'Bekräfta kontroll'); }
     function deliver(j) { showModal('Lämna ut bilen', `<p>Bekräfta att <strong>${esc(j.reg)} · ${esc(j.car)}</strong> har lämnats ut. Jobbet blir synligt i fakturauppföljningen.</p>${check('ok', 'yes', 'Bilen är utlämnad.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta utlämningen.'); D.setStage(cw, a, j.id, 'delivered'); }, 'Bilen är utlämnad. Den ligger nu under Fakturera.'), 'Lämna ut'); }
     function problemClear(j, t) { showModal('Problem löst', `<p style="margin-bottom:12px">${esc(t.name)} · ${esc(t.problem)}</p>${check('ok', 'yes', 'Jag har bedömt att detta hinder är löst.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta att problemet är löst.'); D.clearProblem(cw, a, j.id, t.id); }, 'Problem markerat som löst. Övriga startvillkor gäller fortfarande.')); }
-    function partReceived(j, id) { const p = j.parts.find(x => x.id === id); showModal('Registrera mottagen del', `<p>${esc(p?.name)} · ${esc(j.reg)}</p>${check('ok', 'yes', 'Delen är mottagen och kontrollerad.')}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id), p = x.parts.find(p => p.id === id); D.ensure(p && fd.get('ok') === 'yes' && !D.closed(x), 'Bekräfta mottagen del.'); p.status = 'received'; D.note(cw, x, a, 'Reservdel mottagen: ' + p.name); }, 'Reservdel mottagen.')); }
+    function partReceived(j, id) { const p = j.parts.find(x => x.id === id); showModal('Registrera mottagen del', `<p>${esc(p?.name)} · ${esc(j.car)} ${esc(j.reg)}</p><p class="small muted">Spara när delen är mottagen och kontrollerad.</p>`, () => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id), p = x.parts.find(p => p.id === id); D.ensure(p && p.status !== 'received' && !D.closed(x), 'Delen är redan registrerad.'); p.status = 'received'; D.note(cw, x, a, 'Reservdel mottagen: ' + p.name); }, 'Reservdel mottagen.'), 'Delen har kommit'); }
     /* Customer contact: a status link by text message, the customer's own page, and the conversation saved on the job.
        The prototype has no server. Texts go out from the lead's phone, and the customer's page shows what is saved in the browser it is opened in. */
     const KUND = '#kund/', TITLE = document.title;
@@ -1570,6 +1607,7 @@
         renderComponents();
         return;
     }
+    document.querySelector('#toast').addEventListener('click', e => { if (e.target.closest('[data-undo]')) { clearTimeout(toastTimer); document.querySelector('#toast').className = ''; undoLast(); } });
     document.addEventListener('click', e => { const sms = e.target.closest('a[data-sms]');
         if (sms) {
             const phone = sms.closest('form')?.elements.phone?.value || '';

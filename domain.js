@@ -352,8 +352,10 @@
         for (const t of j.tasks.filter(t => !finished(t))) {
             const answer = necessary(t).map(k => t.approvals[k]).find(a => a?.version === t.version && ['no', 'withdrawn'].includes(a.decision));
             if (answer) {
-                const who = t.payer === 'insurance' && t.approvals.order !== answer ? 'Försäkringen' : cust;
-                add('stopped', `${who} ${answer.decision === 'withdrawn' ? 'tog tillbaka sitt besked' : 'sa nej'}`, t.status === 'paused' ? 'Arbetet är pausat.' : 'Arbetet kan inte starta.', 100, today, t.id);
+                const insurer = t.payer === 'insurance' && t.approvals.order !== answer, withdrawn = answer.decision === 'withdrawn';
+                const who = insurer ? (j.case?.company || 'Försäkringen') : cust, state = `${insurer ? 'Försäkringen' : cust} ${withdrawn ? 'tog tillbaka sitt besked' : 'sa nej'}`;
+                /* The step says what to do; the state stays the heading of the red box on the job card. */
+                add('stopped', `${insurer ? 'Ring' : 'Prata med'} ${who} om ${withdrawn ? 'det återtagna beskedet' : 'nejet'}`, `${state}. ${t.status === 'paused' ? 'Arbetet är pausat.' : 'Arbetet kan inte starta.'}`, 100, today, t.id, { state, stateDetail: t.status === 'paused' ? 'Arbetet är pausat.' : 'Arbetet kan inte starta.' });
                 continue;
             }
             const a = approval(w, j, t);
@@ -437,7 +439,9 @@
             x.bucket = bucketOf(x, false);
             rows.push({ jobId: '', main: x, rest: [], bucket: x.bucket, date: x.date });
         }
-        return rows.sort((a, b) => a.bucket - b.bucket || a.date.localeCompare(b.date) || b.main.rank - a.main.rank);
+        /* A stopped car comes first in its group: nothing is more urgent the same day. */
+        const stop = r => r.main.type === 'stopped' ? 0 : 1;
+        return rows.sort((a, b) => a.bucket - b.bucket || stop(a) - stop(b) || a.date.localeCompare(b.date) || b.main.rank - a.main.rank);
     }
     const BUCKETS = { 1: 'Ska lämnas ut idag', 2: 'Borde ha gjorts', 3: 'Gör idag', 4: 'Gör imorgon', 5: 'Senare' };
     const STATUS_ORDER = ['done', 'running', 'ready', 'waiting', 'stopped', 'draft'];
@@ -579,7 +583,7 @@
         }
         if (x.type === 'stopped') {
             const t = j.tasks.find(t => t.id === x.tid), keys = rejectedKeys(t), insurer = insurerKey(t, keys[0]), by = insurer ? company : cust;
-            return { issue: x.text, why: `${x.detail} ${member(w, t.assignee)?.name || 'Ingen'} kan inte fortsätta med ${lower(t.name)}.`, answer: { question: `Har ${by} ändrat sitt besked om ${workObject(t)}?`, parts: [{ tid: t.id, keys }], keys, work: workObject(t), source: insurer ? (j.case?.company || 'Försäkringen') : (j.customer || 'Kunden'), by, payment: keys.includes('payment'), stopped: true } };
+            return { issue: x.state || x.text, why: `${x.stateDetail || x.detail} ${member(w, t.assignee)?.name || 'Ingen'} kan inte fortsätta med ${lower(t.name)}.`, answer: { question: `Har ${by} ändrat sitt besked om ${workObject(t)}?`, parts: [{ tid: t.id, keys }], keys, work: workObject(t), source: insurer ? (j.case?.company || 'Försäkringen') : (j.customer || 'Kunden'), by, payment: keys.includes('payment'), stopped: true } };
         }
         const issue = { message: `${cust} väntar på svar`, invoice: 'Fakturan är inte skickad', draft: 'Arbetsordern är inte klar', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
         return { issue, why: x.type === 'price' ? `Prata med ${cust} innan arbetet fortsätter.` : x.detail };
