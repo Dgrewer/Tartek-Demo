@@ -752,3 +752,31 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
     .three-foot .primary { order: -1; }
     .three-foot .ghost { order: 1; }
 }
+
+/* Om kunden och bilen: anteckningar som verkstaden vill minnas, och tidigare besök. */
+.job-notes { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: 14px 16px; background: #fff6ea; border: 1px solid #f0d5b5; border-radius: var(--radius); }
+.job-notes-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; background: #ffe3c4; color: var(--orange-dark); }
+.job-notes-text { display: grid; gap: 2px; min-width: 0; }
+.job-notes h2 { font-size: 1.0625rem; font-weight: 700; line-height: 36px; }
+.job-notes ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 1.0625rem; font-weight: 500; overflow-wrap: anywhere; }
+.job-notes .linkbtn { justify-self: start; padding-left: 0; }
+.note-list { display: grid; }
+.note-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid #e6ebe7; }
+.note-row:first-child { border-top: 0; padding-top: 2px; }
+.note-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.note-main p { font-size: 1.0625rem; font-weight: 500; overflow-wrap: anywhere; }
+.note-flag { display: inline-flex; margin-right: 6px; vertical-align: -3px; color: var(--orange-dark); }
+.note-row .btn.linkbtn { flex: 0 0 auto; margin-top: -10px; }
+.info-sub { margin-top: 8px; font-size: 1.0625rem; }
+.visit-list { display: grid; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.visit-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 10px 12px; background: #fff; border-top: 1px solid var(--line); color: var(--ink); text-align: left; }
+.visit-row:first-child { border-top: 0; }
+.visit-row:hover { background: #f7f9f8; }
+.visit-text { flex: 1; min-width: 0; display: grid; }
+.visit-text strong { font-weight: 600; overflow-wrap: anywhere; }
+.note-about { margin-bottom: 12px; font-weight: 600; }
+.note-hint { margin: -6px 0 12px; }
+.note-quote { margin-bottom: 12px; font-size: 1.125rem; }
+@media (max-width: 520px) {
+    .three-foot .foot-gap { display: none; }
+}

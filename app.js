@@ -403,6 +403,7 @@
         const open = !D.closed(j), k = key => j.id + ':' + key, rows = [];
         if (D.linkOpen(j) || D.messages(j).length)
             rows.push(contactRow(j, k('contact')));
+        rows.push(notesRow(j, k('notes')));
         const fresh = j.supplements.filter(s => s.status === 'new');
         if (j.supplements.length)
             rows.push(infoRow(k('supp'), 'Tillägg', fresh.length ? `${fresh.length === 1 ? 'En ny skada' : fresh.length + ' nya skador'} att bedöma` : `${j.supplements.length} bedömda`, j.supplements.map(s => `<div class="history-row"><strong>${esc(s.text)}</strong><br><span>${esc(name(s.actor))}, ${esc(new Date(s.at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }))}. ${s.status === 'new' ? 'Inte bedömd.' : 'Bedömd.'}</span>${s.status === 'new' && open ? rowActions(btn('Bedöm skadan', 'add-task', { id: j.id, extra: s.id, icon: 'plus' })) : ''}</div>`).join('')));
@@ -433,7 +434,7 @@
         const head = `<header class="job-hero">${vehicle(j, 'heading')}<p class="job-due">${esc(dueLine(j))}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
         const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${tasks.map(t => momentCard(j, t, j.tasks.indexOf(t), isAdmin)).join('')}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
         const side = isAdmin ? jobRowsAdmin(j) : `<div class="info-rows">${infoRow(j.id + ':photo', 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`)}</div>`;
-        return `${bar}<div class="job-layout"><div class="job-main">${head}${isAdmin ? customerAsk(j) + hinderBox(j) : ''}${work}</div><aside class="job-side" aria-label="Övrigt om jobbet">${side}</aside></div>`;
+        return `${bar}<div class="job-layout"><div class="job-main">${head}${isAdmin ? notesTop(j) + customerAsk(j) + hinderBox(j) : ''}${work}</div><aside class="job-side" aria-label="Övrigt om jobbet">${side}</aside></div>`;
     }
     /* V3 Medarbetarens vy (bild 2): one big button for what can start now, plain reasons for the rest. */
     function workWindow(t) {
@@ -1001,6 +1002,41 @@
         render();
         document.querySelector('.cust-thanks')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
+    /* Notes about the customer and the car: what the workshop wants to remember next time. Only leads see them, never the customer. */
+    const dateYear = d => { const x = new Date(d + 'T12:00:00'); return x.getFullYear() === new Date(D.day() + 'T12:00:00').getFullYear() ? shortDate(d) : x.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', ''); };
+    const noteAbout = n => n.kind === 'car' ? `Om bilen ${n.label}` : `Om kunden ${n.label}`;
+    const JOB_END = { delivered: 'Utlämnad', invoiced: 'Fakturerad', closed: 'Avslutad utan reparation' };
+    /* The notes marked to show at the top: a short reminder when the job opens. */
+    function notesTop(j) {
+        const list = D.notesFor(w(), j).filter(n => n.important);
+        if (!list.length)
+            return '';
+        const shown = list.slice(0, 3), more = list.length - shown.length;
+        return `<section class="job-notes" aria-labelledby="job-notes-title"><span class="job-notes-icon" aria-hidden="true">${ic('flag')}</span><div class="job-notes-text"><h2 id="job-notes-title">Att tänka på</h2><ul>${shown.map(n => `<li><strong>${esc(n.kind === 'car' ? 'Bilen' : D.addressee(j.customer))}:</strong> ${esc(D.preview(n.text, 200))}</li>`).join('')}</ul>${more ? `<button type="button" class="linkbtn" data-act="notes-open" data-id="${attr(j.id)}">${more === 1 ? 'En anteckning till' : more + ' anteckningar till'}</button>` : ''}</div></section>`;
+    }
+    function notesRow(j, key) {
+        const notes = D.notesFor(w(), j), visits = D.earlierVisits(w(), j), same = x => D.regKey(x.reg) === D.regKey(j.reg);
+        const summary = [notes.length ? `${notes.length} ${notes.length === 1 ? 'anteckning' : 'anteckningar'}` : 'Inga anteckningar', visits.length ? `${visits.length} tidigare besök` : ''].filter(Boolean).join(', ');
+        const list = notes.length ? `<div class="note-list">${notes.map(n => `<div class="note-row"><div class="note-main"><p>${n.important ? `<span class="note-flag">${ic('flag', 'sm')}<span class="sr-only">Visas överst: </span></span>` : ''}${textHTML(n.text)}</p><span class="why">${esc(noteAbout(n))} · ${esc(name(n.by))}, ${esc(dateYear(D.localDay(n.at)))}${n.edited ? ' · ändrad' : ''}</span></div>${btn('Ändra', 'note-edit', { id: j.id, extra: n.id, class: 'linkbtn' })}</div>`).join('')}</div>` : '<p class="why">Skriv sådant som är bra att veta nästa gång kunden eller bilen kommer in. Kunden ser det aldrig.</p>';
+        const past = visits.length ? `<h3 class="info-sub">Tidigare besök</h3><div class="visit-list">${visits.slice(0, 5).map(x => `<button type="button" class="visit-row" data-act="open-job" data-id="${attr(x.id)}"><span class="visit-text"><strong>${esc(D.preview(x.description, 70))}</strong><span class="why">${esc([dateYear(x.created), same(x) ? '' : `${x.car} ${x.reg}`, JOB_END[x.stage] || 'Pågående jobb'].filter(Boolean).join(' · '))}</span></span>${ic('chev')}</button>`).join('')}</div>${visits.length > 5 ? `<p class="why">Och ${visits.length - 5} till. Sök på registreringsnumret under Jobb.</p>` : ''}` : '';
+        return infoRow(key, 'Om kunden och bilen', summary, `${list}${rowActions(btn('Ny anteckning', 'note-new', { id: j.id, icon: 'plus' }))}${past}`);
+    }
+    function noteDialog(j, noteId = '') {
+        const n = noteId ? D.notesFor(w(), j).find(x => x.id === noteId) : null;
+        D.ensure(!noteId || n, 'Anteckningen finns inte.');
+        const hasCustomer = !!D.nameKey(j.customer);
+        const kind = n ? `<p class="note-about">${esc(noteAbout(n))}</p>`
+            : hasCustomer ? field('Gäller', chips('kind', [['customer', 'Kunden'], ['car', 'Bilen']], 'customer', 'required'), true, `Kunden är ${j.customer.trim()} och bilen ${j.reg}. Anteckningen syns på alla jobb för den du väljer.`)
+                : `<input type="hidden" name="kind" value="car"><p class="note-about">Om bilen ${esc(j.reg)}</p><p class="why note-hint">Skriv in kundens namn på jobbet för att kunna skriva om kunden.</p>`;
+        const body = `${kind}${field('Anteckning', textArea('text', n?.text || '', `required maxlength="${D.NOTE_MAX}" rows="4" autofocus`), true, 'Bara verkstadens arbetsledare ser den, aldrig kunden. Skriv sakligt, kunden har rätt att få se det som sparas.')}${check('important', 'yes', 'Visa överst på jobbet', n ? n.important : true)}`;
+        const foot = n ? `<div class="dialog-foot three-foot">${btn('Ta bort', 'note-remove', { id: j.id, extra: n.id, class: 'danger', icon: 'trash' })}<span class="foot-gap"></span>${btn('Avbryt', 'close-modal', { class: 'ghost' })}<button type="submit" class="btn primary">Spara</button></div>` : '';
+        showModal(n ? 'Ändra anteckning' : 'Ny anteckning', body, fd => formCommit((cw, a) => D.saveNote(cw, a, j.id, { id: noteId, kind: fd.get('kind'), text: fd.get('text'), important: fd.get('important') === 'yes' }), n ? 'Anteckningen är ändrad.' : 'Anteckningen är sparad.'), 'Spara', n ? { foot } : {});
+    }
+    function noteRemove(j, noteId) {
+        const n = D.notesFor(w(), j).find(x => x.id === noteId);
+        D.ensure(n, 'Anteckningen finns inte.');
+        showModal('Ta bort anteckningen?', `<blockquote class="reply-quote note-quote">${textHTML(n.text)}</blockquote><p>Den försvinner från alla jobb ${n.kind === 'car' ? `för bilen ${esc(n.label)}` : `för kunden ${esc(n.label)}`}. Det går inte att ångra.</p>`, () => formCommit((cw, a) => D.removeNote(cw, a, noteId), 'Anteckningen är borttagen.'), 'Ta bort');
+    }
     async function dispatch(el) {
         const { act, id = '', tid = '', extra = '' } = el.dataset;
         try {
@@ -1231,6 +1267,22 @@
                 case 'cust-reply':
                     customerReply(j);
                     break;
+                case 'note-new':
+                    noteDialog(j);
+                    break;
+                case 'note-edit':
+                    noteDialog(j, extra);
+                    break;
+                case 'note-remove':
+                    noteRemove(j, extra);
+                    break;
+                case 'notes-open': {
+                    const key = j.id + ':notes';
+                    folds[key] = true;
+                    render();
+                    document.querySelector(`[data-fold="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                    break;
+                }
                 case 'cust-link':
                     smsDialog(j.id);
                     break;

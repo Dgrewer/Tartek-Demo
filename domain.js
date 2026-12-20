@@ -305,7 +305,7 @@
     }
     else if (!w.modules.includes(id))
         w.modules.push(id); w.log.unshift({ at: now(), text: `${MODULES[id].name}: ${enabled ? 'aktiverad' : 'avaktiverad'}` }); }
-    function createWorkspace(name, person, mods = []) { const id = uid(), adminId = uid(); return { id, name: name.trim(), contact: '', modules: mods.filter(m => m !== 'core' && Object.hasOwn(MODULES, m)), members: [{ id: adminId, name: person.trim(), role: 'admin', owner: true }], resources: [], templates: {}, settings: { percent: 15, cap: 2000, terms: 'Exempelvillkor – verifiera avtal' }, jobs: [], reminders: [], log: [] }; }
+    function createWorkspace(name, person, mods = []) { const id = uid(), adminId = uid(); return { id, name: name.trim(), contact: '', modules: mods.filter(m => m !== 'core' && Object.hasOwn(MODULES, m)), members: [{ id: adminId, name: person.trim(), role: 'admin', owner: true }], resources: [], templates: {}, settings: { percent: 15, cap: 2000, terms: 'Exempelvillkor – verifiera avtal' }, jobs: [], reminders: [], log: [], notes: [] }; }
     function createJob(w, a, input) { requireAdmin(w, a); ensure(input.reg?.trim() && input.description?.trim(), 'Ange registreringsnummer och en kort beskrivning.'); const j = { id: uid(), reg: input.reg.trim().toUpperCase(), car: input.car?.trim() || 'Modell ej angiven', carColor: carColor(input.carColor), customer: input.customer?.trim() || '', contact: input.contact?.trim() || '', description: input.description.trim(), ownerId: a.id, created: day(), due: input.due || day(3), originalDue: input.due || day(3), followup: day(), stage: 'draft', tasks: [], case: null, price: { form: 'approx', base: 0, forecast: 0, percent: w.settings.percent, cap: w.settings.cap, terms: w.settings.terms }, parts: [], supplements: [], photos: [], history: [], messages: [], qc: false, labor: 0, material: 0 }; w.jobs.unshift(j); note(w, j, a, 'Arbetsorder snabbregistrerad.'); return j; }
     const minutes = t => { const [h, m] = (t.time || '08:00').split(':').map(Number); return h * 60 + m; };
     function conflicts(w, j, t) { return w.jobs.filter(x => !closed(x)).flatMap(x => x.tasks.filter(y => !finished(y) && y.id !== t.id && y.date === t.date && (y.assignee === t.assignee || t.resource && y.resource === t.resource) && minutes(t) < minutes(y) + y.minutes && minutes(y) < minutes(t) + t.minutes).map(y => ({ job: x.reg, task: y.name }))); }
@@ -691,6 +691,46 @@
         const at = step === 'done' ? steps.length : steps.findIndex(([k]) => k === step);
         return { closed: false, title, detail, due: step === 'done' || step === 'ready' ? '' : j.due, late: j.due < day(), steps: steps.map(([, label], i) => ({ label, state: i < at ? 'done' : i === at ? 'now' : 'next' })) };
     }
+    /* Notes about a customer or a car. They belong to the workshop, not to one job, so they show up again on the next job for the same customer or car.
+       Only leads see and write them. The customer never sees them. A car is known by its registration number, a customer by the name on the job. */
+    const NOTE_MAX = 500;
+    const regKey = reg => String(reg || '').toUpperCase().replace(/[^A-Z0-9ÅÄÖ]/g, '');
+    const nameKey = name => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const noteKey = (j, kind) => kind === 'car' ? regKey(j.reg) : nameKey(j.customer);
+    function notesFor(w, j) {
+        const car = regKey(j.reg), cust = nameKey(j.customer);
+        return (w.notes || []).filter(n => n.kind === 'car' ? car && n.key === car : cust && n.key === cust).sort((a, b) => b.at.localeCompare(a.at));
+    }
+    function saveNote(w, a, jid, { id = '', kind = 'customer', text, important = false }) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid);
+        const t = String(text ?? '').replace(/\r\n?/g, '\n').trim();
+        ensure(t, 'Skriv en anteckning.');
+        ensure(t.length <= NOTE_MAX, `Anteckningen får vara högst ${NOTE_MAX} tecken.`);
+        if (!Array.isArray(w.notes))
+            w.notes = [];
+        if (id) {
+            const n = notesFor(w, j).find(x => x.id === id);
+            ensure(n, 'Anteckningen finns inte.');
+            Object.assign(n, { text: t, important: !!important, edited: now(), editedBy: a.id });
+            return n;
+        }
+        ensure(['customer', 'car'].includes(kind), 'Välj om anteckningen gäller kunden eller bilen.');
+        ensure(noteKey(j, kind), kind === 'car' ? 'Jobbet saknar registreringsnummer.' : 'Skriv in kundens namn på jobbet först.');
+        const n = { id: uid(), kind, key: noteKey(j, kind), label: kind === 'car' ? j.reg : j.customer.trim(), text: t, important: !!important, at: now(), by: a.id };
+        w.notes.push(n);
+        return n;
+    }
+    function removeNote(w, a, id) {
+        requireAdmin(w, a);
+        ensure((w.notes || []).some(n => n.id === id), 'Anteckningen finns inte.');
+        w.notes = w.notes.filter(n => n.id !== id);
+    }
+    /* Other jobs for the same car or the same customer, up to the day this job came in, newest first. */
+    function earlierVisits(w, j) {
+        const car = regKey(j.reg), cust = nameKey(j.customer);
+        return w.jobs.filter(x => x.id !== j.id && x.created <= j.created && ((car && regKey(x.reg) === car) || (cust && nameKey(x.customer) === cust))).sort((a, b) => b.created.localeCompare(a.created));
+    }
     const HINDERS = ['stopped', 'problem', 'supplement', 'answer', 'part', 'price', 'draft'];
     function jobHinder(w, j) {
         if (closed(j))
@@ -963,7 +1003,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

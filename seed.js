@@ -83,7 +83,27 @@
         task(j, 'p-paint', 'Förbered och lackera', 'paint', 'a-samir', { approved: priv, offset: 1, time: '14:00' });
         j.price.base = 6800;
         j.price.forecast = 6800;
+        /* Anna Berg had her Volvo in last spring. It shows under Tidigare besök on today's job. */
+        j = order('volvo-old', 'ABC 123', 'Volvo XC60', 'Anna Berg', 'Repa på bakluckan. Slipning och lackering.', -236, 'invoiced');
+        task(j, 'vo-paint', 'Lackera bakluckan', 'paint', 'a-samir', { approved: priv, status: 'done', offset: -238 });
+        j.created = D.day(-240);
+        j.originalDue = j.due;
+        j.followup = j.due;
+        j.delivered = D.day(-236);
+        j.qc = true;
+        j.labor = 3900;
+        j.material = 1100;
+        j.invoice = { ref: 'Faktura 1043 (demo)', date: D.day(-235) };
+        j.share.sent = at(-240, 10, 5);
+        j.history[0].at = at(-240, 10, 0);
         w.jobs.reverse();
+        /* What the workshop wants to remember about a customer or a car. Written in a matter-of-fact way, since a customer may ask to see it. */
+        w.notes = [
+            { id: 'note-anna', kind: 'customer', key: D.nameKey('Anna Berg'), label: 'Anna Berg', text: 'Noga med lacken. Vill se bilder på arbetet innan bilen lämnas ut.', important: true, at: at(-236, 15, 20), by: 'owner-a' },
+            { id: 'note-abc', kind: 'car', key: D.regKey('ABC 123'), label: 'ABC 123', text: 'Låsbulten till fälgarna ligger i handskfacket.', important: false, at: at(-239, 9, 10), by: 'owner-a' },
+            { id: 'note-david', kind: 'customer', key: D.nameKey('David Håkansson'), label: 'David Håkansson', text: 'Har varit missnöjd med väntetider tidigare. Håll honom uppdaterad, gärna med sms.', important: true, at: at(-30, 11, 45), by: 'owner-a' },
+            { id: 'note-johan', kind: 'customer', key: D.nameKey('Johan Holm'), label: 'Johan Holm', text: 'Jobbar skift. Ring efter klockan 16.', important: false, at: at(-3, 8, 30), by: 'owner-a' },
+        ];
         const d = D.createWorkspace('Öresunds däckservice', 'Johan', ['tyres']);
         d.id = 'demo-tyres';
         d.contact = 'Exempelverkstad · Skåne';
