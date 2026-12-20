@@ -401,22 +401,40 @@
             Object.assign(x, explain(w, j, x));
         return out.map(({ tasks, risk, ...x }) => x);
     }
+    const bucketOf = (x, hinder) => { const t0 = day(); return hinder ? 1 : x.date < t0 ? 2 : x.date === t0 ? 3 : x.date === day(1) ? 4 : 5; };
+    /* A job's concerns, most urgent first. The first one is the car's next step everywhere. */
+    function sortedConcerns(w, j) {
+        const items = concerns(w, j), hinder = !closed(j) && j.due <= day() && items.some(x => x.type !== 'deliver');
+        for (const x of items)
+            x.bucket = bucketOf(x, hinder);
+        return items.sort((a, b) => a.bucket - b.bucket || b.rank - a.rank || a.date.localeCompare(b.date));
+    }
+    /* The one next step for a car, the same in Idag and Jobb: what needs doing, or else what is going on. */
+    function nextStep(w, j) {
+        const c = sortedConcerns(w, j)[0];
+        if (c)
+            return { ...c, detail: c.detail.replace(/\.$/, '') };
+        const s = jobSummary(w, j);
+        return { jobId: j.id, type: 'status', text: s.line, detail: s.extra };
+    }
+    /* The delivery day: the day the car was handed over, or else the day it is to be. */
+    const deliveryDay = j => (['delivered', 'invoiced'].includes(j.stage) && j.delivered) || j.due;
+    const deliveryLate = j => !closed(j) && j.stage !== 'delivered' && j.due < day();
+    function dayText(d) {
+        const n = Math.round((new Date(d + 'T12:00:00') - new Date(day() + 'T12:00:00')) / 86400000);
+        return n === 0 ? 'Idag' : n === 1 ? 'Imorgon' : n > 1 ? `Om ${n} dagar` : n === -1 ? '1 dag sen' : `${-n} dagar sen`;
+    }
     function todayList(w, personId) {
-        const t0 = day(), t1 = day(1), bucket = (x, hinder) => hinder ? 1 : x.date < t0 ? 2 : x.date === t0 ? 3 : x.date === t1 ? 4 : 5;
         const rows = [];
         for (const j of w.jobs) {
-            const items = concerns(w, j).filter(x => x.who === personId);
+            const items = sortedConcerns(w, j).filter(x => x.who === personId);
             if (!items.length)
                 continue;
-            const hinder = !closed(j) && j.due <= t0 && items.some(x => x.type !== 'deliver');
-            for (const x of items)
-                x.bucket = bucket(x, hinder);
-            items.sort((a, b) => a.bucket - b.bucket || b.rank - a.rank || a.date.localeCompare(b.date));
             rows.push({ jobId: j.id, main: items[0], rest: items.slice(1), bucket: items[0].bucket, date: items[0].date });
         }
         for (const r of w.reminders.filter(r => !r.done && (r.assignee || owner(w).id) === personId && !w.jobs.some(j => j.id === r.jobId))) {
             const x = { jobId: '', reminderId: r.id, type: 'reminder', text: r.text, detail: 'Påminnelse', rank: 50, date: r.date, who: personId, tid: '' };
-            x.bucket = bucket(x, false);
+            x.bucket = bucketOf(x, false);
             rows.push({ jobId: '', main: x, rest: [], bucket: x.bucket, date: x.date });
         }
         return rows.sort((a, b) => a.bucket - b.bucket || a.date.localeCompare(b.date) || b.main.rank - a.main.rank);
@@ -1168,7 +1186,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

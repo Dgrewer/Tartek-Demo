@@ -226,13 +226,10 @@
             return 'Försenad ' + since(x.date);
         return row.bucket === 3 ? 'Idag' : row.bucket === 4 ? 'Imorgon' : capital(weekday(x.date)) + ' ' + shortDate(x.date);
     }
-    function datePill(row) {
-        const x = row.main;
-        if (x.date < D.day())
-            return `<span class="date-pill late" title="Försenad ${attr(since(x.date))}">${esc(shortDate(x.date))}</span>`;
-        if (row.bucket === 1)
-            return '<span class="date-pill">Lämnas ut idag</span>';
-        return row.bucket === 5 ? `<span class="date-pill">${esc(shortDate(x.date))}</span>` : '';
+    /* The date to the right of a car is always its delivery day, the same in Idag and Jobb. */
+    function dueChip(j) {
+        const d = D.deliveryDay(j), late = D.deliveryLate(j);
+        return `<span class="date-pill${late ? ' late' : ''}" title="${attr((['delivered', 'invoiced'].includes(j.stage) ? 'Utlämnad ' : 'Lämnas ut ') + shortDate(d))}">${esc(D.dayText(d))}</span>`;
     }
     const doLabel = { message: 'Svara', answer: 'Registrera svar', stopped: 'Registrera svar', part: 'Delen har kommit', supplement: 'Bedöm skadan', invoice: 'Markera fakturerad', price: 'Se över priset', qc: 'Gör kontrollen', deliver: 'Lämna ut', draft: 'Lägg till moment', problem: 'Problemet är löst', reminder: 'Hantera påminnelse' };
     const doIcon = { message: 'chat', part: 'check', deliver: 'key', qc: 'check', invoice: 'check', problem: 'check' };
@@ -240,14 +237,15 @@
     function startHere(row) {
         if (!row)
             return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span></div><h2 id="start-title">Inget väntar på dig just nu</h2><p class="why">Verkstaden har det den behöver.</p></section>`;
-        const x = row.main, j = row.jobId && getJob(row.jobId);
+        const j = row.jobId && getJob(row.jobId), x = j ? D.nextStep(w(), j) : row.main;
         const second = j ? row.bucket === 1 ? btn('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }) : btn('Öppna jobbet', 'open-job', { id: j.id }) : '';
-        return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span><span class="start-when">${esc(startWhen(row))}</span></div>${j ? `<button type="button" class="start-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'hero')}</button>` : ''}<h2 id="start-title">${esc(x.text)}</h2><p class="why">${esc(x.detail)}</p>${row.rest.map(r => `<p class="why">Dessutom: ${esc(r.text)}.</p>`).join('')}<div class="btn-row">${doButton(x, 'accent')}${second}</div></section>`;
+        return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span>${j ? dueChip(j) : `<span class="start-when">${esc(startWhen(row))}</span>`}</div>${j ? `<button type="button" class="start-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'hero')}</button>` : ''}<h2 id="start-title">${esc(x.text)}</h2><p class="why">${esc(x.detail)}</p><div class="btn-row">${doButton(x, 'accent')}${second}</div></section>`;
     }
+    const stepText = x => `<span class="row-text"><strong class="todo">${esc(x.text)}</strong>${x.detail ? `<span class="why">${esc(x.detail.replace(/\.$/, ''))}</span>` : ''}</span>`;
     function todayRow(row) {
-        const x = row.main, j = row.jobId && getJob(row.jobId);
+        const j = row.jobId && getJob(row.jobId), x = j ? D.nextStep(w(), j) : row.main;
         const act = j ? `data-act="open-job" data-id="${attr(j.id)}"` : `data-act="reminder-action" data-id="${attr(x.reminderId)}"`;
-        return `<button type="button" class="today-row" ${act}><span class="row-car">${j ? vehicle(j) : `<strong class="vehicle-model">Påminnelse</strong>`}</span>${datePill(row)}<span class="row-text"><strong class="todo">${esc(x.text)}</strong><span class="why">${esc(x.detail.replace(/\.$/, ''))}</span>${row.rest.map(r => `<span class="why">Dessutom: ${esc(r.text)}</span>`).join('')}</span></button>`;
+        return `<button type="button" class="today-row" ${act}><span class="row-car">${j ? vehicle(j) : `<strong class="vehicle-model">Påminnelse</strong>`}</span>${j ? dueChip(j) : ''}${stepText(x)}</button>`;
     }
     const groupTitle = (title, count, cls = '') => `<h2 class="${cls}">${esc(title)} <span class="count">${count}</span></h2>`;
     function foldCard(key, title, count, summary, body, forceOpen = false) { return `<details class="fold" data-fold="${key}" ${forceOpen || foldOpen(key) ? 'open' : ''}><summary><span class="fold-text">${groupTitle(title, count)}<span class="why">${esc(summary)}</span></span>${ic('chev', 'fold-icon')}</summary>${body}</details>`; }
@@ -292,18 +290,8 @@
         return assigneeFilter === 'all' || j.ownerId === assigneeFilter || j.tasks.some(t => t.assignee === assigneeFilter);
     }
     function filteredJobs() { const quick = (QUICK[filter] || QUICK.all)[1]; return w().jobs.filter(j => quick(j) && listed(j) && matchesSearch(j)); }
-    const dayLabel = d => d === D.day() ? 'Idag' : d === D.day(1) ? 'Imorgon' : shortDate(d);
-    function dueLabel(j) {
-        const done = { delivered: 'Utlämnad', invoiced: 'Fakturerad', closed: 'Avslutad' }[j.stage];
-        if (done)
-            return `<span class="row-day">${done}</span>`;
-        if (j.due < D.day())
-            return `<span class="date-pill late" title="Skulle lämnats ut ${attr(shortDate(j.due))}">${esc(shortDate(j.due))}</span>`;
-        return `<span class="row-day">${esc(dayLabel(j.due))}</span>`;
-    }
     function jobRow(j) {
-        const s = D.jobSummary(w(), j);
-        return `<button type="button" class="today-row job-row" data-act="open-job" data-id="${attr(j.id)}"><span class="row-car">${vehicle(j)}</span>${dueLabel(j)}<span class="row-text"><strong class="todo">${esc(s.line)}</strong>${s.extra ? `<span class="why">${esc(s.extra)}</span>` : ''}</span></button>`;
+        return `<button type="button" class="today-row job-row" data-act="open-job" data-id="${attr(j.id)}"><span class="row-car">${vehicle(j)}</span>${dueChip(j)}${stepText(D.nextStep(w(), j))}</button>`;
     }
     const statusOf = code => ({ code, ...D.DISPLAY_STATUS[code] });
     const carNames = list => listText(list.slice(0, 3).map(j => j.car)) + (list.length > 3 ? ` och ${list.length - 3} till` : '');
