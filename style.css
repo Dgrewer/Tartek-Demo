@@ -834,3 +834,8 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 @media (prefers-reduced-motion: reduce) { .swipe-back, .swipe-back.show { transition: none; } }
 /* A short line under a group heading on Idag, for example that one of its cars stands in Börja här. */
 .group-note { margin: -8px 0 10px; font-size: 1rem; font-weight: 500; color: var(--muted); }
+/* One-time hint on Idag that the logo opens the assistant: calm board grey, never louder than Börja här. */
+.logo-tip { display: flex; align-items: flex-start; gap: 12px; margin-bottom: -10px; padding: 12px 8px 12px 16px; border-radius: 12px; background: #e4ecec; color: var(--ink); }
+.logo-tip > .icon { flex-shrink: 0; margin-top: 2px; color: #13303d; }
+.logo-tip p { flex: 1; margin: 0; font-size: 1rem; line-height: 1.45; }
+.logo-tip .iconbtn { flex-shrink: 0; margin: -6px 0; }

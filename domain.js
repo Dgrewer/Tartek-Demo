@@ -2,7 +2,8 @@
 (function (root) {
     'use strict';
     const MODULES = Object.freeze({ core: { name: 'Grundplattform', templates: ['Allmänt arbete'] }, tyres: { name: 'Däck', templates: ['Hjulskifte', 'Däckreparation', 'Balansering'] }, mechanic: { name: 'Mekanik', templates: ['Felsökning', 'Service', 'Återmontering'] }, body: { name: 'Kaross', templates: ['Riktning', 'Plåtarbete', 'Skadebedömning'] }, paint: { name: 'Lackering', templates: ['Lackförberedelse', 'Lackering'] }, insurance: { name: 'Försäkringshantering', templates: [] } });
-    const LABEL = { action: 'Åtgärd', payment: 'Betalning', order: 'Beställning' };
+    /* The three go-aheads, named by what they allow: the work may be done, it will be paid, it is ordered. */
+    const LABEL = { action: 'Får göras', payment: 'Betalning', order: 'Beställning' };
     const CAR_COLORS = Object.freeze({
         white: ['Vit', '#FFFFFF'], silver: ['Silver', '#BCC3C7'], gray: ['Grå', '#6D767B'],
         black: ['Svart', '#15181A'], blue: ['Blå', '#1F5FA8'], red: ['Röd', '#B3201F'],
