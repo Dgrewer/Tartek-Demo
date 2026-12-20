@@ -117,7 +117,7 @@
     /* "Something new" is a new item on the assistant's list or a new unread notice, for the lead who is looking. */
     const seenNews = new Map();
     function checkNews() { if (role !== 'admin' || showComponents) return; const me = actor().id, cw = w();
-        const now = new Set([...D.actions(cw).map(a => `${a.type}|${a.jobId}|${a.tid || ''}|${a.text}`), ...D.noticesFor(cw, me).filter(n => !n.read).map(n => n.id), ...cw.jobs.filter(D.unanswered).map(j => 'msg|' + D.messages(j).at(-1).id)]);
+        const now = new Set([...D.actions(cw).map(a => `${a.type}|${a.jobId}|${a.tid || ''}|${a.text}`), ...D.noticesFor(cw, me).filter(n => !n.read).map(n => n.id), ...cw.jobs.filter(D.unanswered).map(j => 'msg|' + D.messages(j).at(-1).id), ...cw.jobs.flatMap(j => D.messages(j).filter(m => m.kind === 'decision').map(m => 'dec|' + m.id))]);
         const before = seenNews.get(me);
         if (!before || [...now].some(k => !before.has(k))) spin();
         seenNews.set(me, now); }
@@ -127,6 +127,8 @@
         photoURLs = [];
         if (onCustomerPage()) {
             app.innerHTML = customerView();
+            if (custWid)
+                hydratePhotos(custWid);
             return;
         }
         document.title = TITLE;
@@ -193,10 +195,10 @@
         }
     }
     let previewEmployee = '';
-    async function hydratePhotos() { const wid = w().id; for (const img of app.querySelectorAll('img[data-photo]')) {
+    async function hydratePhotos(wid = w().id) { for (const img of app.querySelectorAll('img[data-photo]')) {
         try {
             const blob = await S.get(wid, img.dataset.photo);
-            if (blob && img.isConnected && w().id === wid) {
+            if (blob && img.isConnected) {
                 const url = URL.createObjectURL(blob);
                 photoURLs.push(url);
                 img.src = url;
@@ -377,7 +379,7 @@
             const refused = current && ['no', 'withdrawn'].includes(d.decision), pending = current && d.decision === 'pending';
             const by = t.payer === 'insurance' && k !== 'order' ? 'Försäkringen' : 'Kunden';
             const code = valid ? 'ready' : refused ? 'stopped' : 'waiting';
-            const answer = valid ? `${by} sa ja` : refused ? d.decision === 'withdrawn' ? `${by} tog tillbaka` : `${by} sa nej` : pending ? 'Inte än' : 'Saknas';
+            const answer = valid ? `${by} sa ja${d.signed ? ', signerat' : ''}` : refused ? d.decision === 'withdrawn' ? `${by} tog tillbaka` : `${by} sa nej` : pending ? 'Inte än' : 'Saknas';
             return `<div class="approval-line status-${code}"><span>${ic(valid ? 'check' : refused ? 'stop' : 'clock', 'sm')} ${D.LABEL[k]}</span><span>${esc(answer)}</span></div>`;
         });
         return `<div class="approval-mini">${rows.join('')}</div>`;
@@ -404,7 +406,7 @@
     const amount = x => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 }).format(Number(x) || 0);
     const PRICE_FORM = { approx: 'Ungefärligt pris', fixed: 'Fast pris', ceiling: 'Pristak', running: 'Löpande pris' };
     const PART_STATUS = { received: 'har kommit', ordered: 'beställd', waiting: 'inte beställd' };
-    function photoGrid(j) { return j.photos.length ? `<div class="photo-grid">${j.photos.map(p => `<div class="photo"><figure><img data-photo="${attr(p.id)}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>${role === 'admin' && !j.supplements.some(s => s.photoId === p.id) ? `<button type="button" class="iconbtn" data-act="delete-photo" data-id="${attr(j.id)}" data-extra="${attr(p.id)}" aria-label="Ta bort foto">${ic('close', 'sm')}</button>` : ''}</div>`).join('')}</div>` : '<p class="why">Inga foton än.</p>'; }
+    function photoGrid(j) { return j.photos.length ? `<div class="photo-grid">${j.photos.map(p => `<div class="photo"><figure><img data-photo="${attr(p.id)}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>${role === 'admin' && !D.closed(j) ? `<button type="button" class="linkbtn photo-show${p.show ? ' on' : ''}" data-act="photo-show" data-id="${attr(j.id)}" data-extra="${attr(p.id)}">${p.show ? `${ic('eye', 'sm')}<span class="sr-only">Kunden ser: </span>${D.PHOTO_SHOW[p.show]}` : 'Visa för kunden'}</button>` : p.show ? `<span class="why photo-show">${ic('eye', 'sm')}<span class="sr-only">Kunden ser: </span>${D.PHOTO_SHOW[p.show]}</span>` : ''}${role === 'admin' && !j.supplements.some(s => s.photoId === p.id) ? `<button type="button" class="iconbtn" data-act="delete-photo" data-id="${attr(j.id)}" data-extra="${attr(p.id)}" aria-label="Ta bort foto">${ic('close', 'sm')}</button>` : ''}</div>`).join('')}</div>` : '<p class="why">Inga foton än.</p>'; }
     function jobRowsAdmin(j) {
         const open = !D.closed(j), k = key => j.id + ':' + key, rows = [];
         if (D.linkOpen(j) || D.messages(j).length)
@@ -769,7 +771,13 @@
         x.followup = formValue(fd, 'followup'); }, 'Kontakt loggad. Klartecken ändras inte.')); }
     function reportDialog(j, tid, extra) { const a = localActor(actor(), extra); requireJobAccess(w(), a, j); const eligible = j.tasks.filter(t => !D.finished(t) && (D.admin(w(), a) || t.assignee === a.id)); showModal('Ny skada? Stoppa och fota', `<p class="small muted" style="margin-bottom:12px">${esc(j.reg)} · Rapportera avvikelsen direkt till arbetsledaren. Tillägget får inget automatiskt klartecken.</p>${fields([field('Vad har du upptäckt?', textArea('text', '', 'required maxlength="1000"'), true), field('Foto på skadan (valfritt)', files(), true), field('Pausa berört moment?', select('pauseId', [['', 'Nej, inget moment behöver pausas'], ...eligible.map(t => [t.id, t.name])], tid || ''), true)])}`, fd => photoMutation(fd, (cw, base, cs, p) => { const a = localActor(base, extra); const x = D.scopedJob(cw, j.id); D.report(cw, a, j.id, { text: formValue(fd, 'text'), pauseId: formValue(fd, 'pauseId'), photoId: p?.id }); if (p)
         x.photos.push(p); }, 'Tillägg rapporterat. Arbetsledaren har fått nästa åtgärd i demon.'), 'Rapportera'); }
-    function photoDialog(j, extra) { showModal('Lägg till foto', `<p class="small muted" style="margin-bottom:12px">${esc(j.reg)} · Endast fiktiva demobilder. Max 6 MB.</p>${fields([field('Välj foto', files().replace(' capture="environment"', ' required capture="environment"'), true)])}`, fd => photoMutation(fd, (cw, a, cs, p) => { const x = D.scopedJob(cw, j.id), aa = localActor(a, extra); requireJobAccess(cw, aa, x); D.ensure(p, 'Välj en bild.'); x.photos.push(p); D.note(cw, x, aa, 'Foto tillagt: ' + p.name); }, 'Foto sparat lokalt.')); }
+    const SHOW_ROWS = [['', 'Nej'], ['before', 'Före'], ['after', 'Efter']];
+    function photoShowDialog(j, pid) {
+        const p = j.photos.find(x => x.id === pid);
+        D.ensure(p, 'Fotot finns inte på jobbet.');
+        showModal('Visa för kunden', `<p class="small muted" style="margin-bottom:12px">${esc(j.reg)} · ${esc(p.name)}</p>${fields([field('Visa på kundens sida', chips('show', SHOW_ROWS, p.show || ''), true)])}<p class="why">Före- och efterbilder syns på kundens statussida. Välj bilder som visar bilen, inte personer eller andra bilar.</p>`, fd => formCommit((cw, a) => D.showPhoto(cw, a, j.id, pid, formValue(fd, 'show')), formValue(fd, 'show') ? 'Kunden ser fotot.' : 'Kunden ser inte fotot.'));
+    }
+    function photoDialog(j, extra) { showModal('Lägg till foto', `<p class="small muted" style="margin-bottom:12px">${esc(j.reg)} · Endast fiktiva demobilder. Max 6 MB.</p>${fields([field('Välj foto', files().replace(' capture="environment"', ' required capture="environment"'), true), ...(role === 'admin' && !extra ? [field('Visa för kunden', chips('show', SHOW_ROWS, ''), true)] : [])])}`, fd => photoMutation(fd, (cw, a, cs, p) => { const x = D.scopedJob(cw, j.id), aa = localActor(a, extra); requireJobAccess(cw, aa, x); D.ensure(p, 'Välj en bild.'); x.photos.push(p); D.note(cw, x, aa, 'Foto tillagt: ' + p.name); if (formValue(fd, 'show')) D.showPhoto(cw, aa, x.id, p.id, formValue(fd, 'show')); }, 'Foto sparat lokalt.')); }
     function priceDialog(j) { const p = j.price; showModal('Prisgrund och fakturaunderlag', `${fields([field('Prisform', select('form', [['approx', 'Ungefärligt'], ['fixed', 'Fast'], ['ceiling', 'Pristak'], ['running', 'Löpande']], p.form)), field('Avtalad prisuppgift (kr)', input('base', p.base, 'number', 'required min="0"')), field('Övermarginal (%)', input('percent', p.percent, 'number', 'required min="0" max="100"')), field('Max övermarginal (kr)', input('cap', p.cap, 'number', 'required min="0"')), field('Prognos (kr)', input('forecast', p.forecast, 'number', 'required min="0"')), field('Arbete (kr)', input('labor', j.labor, 'number', 'required min="0"')), field('Material (kr)', input('material', j.material, 'number', 'required min="0"')), field('Avtalsreferens / villkor', input('terms', p.terms, 'text', 'required')), field('Orsak vid ändrad avtalad prisgrund', textArea('reason'), true)])}<div class="notice info">${ic('warning', 'sm')} Ändrad överenskommen prisgrund kräver nya besked för öppna moment. Prognos och fakturaunderlag i sig ändrar inte klartecken.</div>`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x), 'Jobbet är avslutat.'); const next = { form: formValue(fd, 'form'), terms: formValue(fd, 'terms') }; for (const k of ['base', 'forecast', 'percent', 'cap'])
         next[k] = Number(fd.get(k)); const changed = ['form', 'base', 'percent', 'cap', 'terms'].some(k => next[k] !== x.price[k]); if (changed) {
         D.ensure(formValue(fd, 'reason'), 'Ange orsak till ändrad prisgrund.');
@@ -892,7 +900,7 @@
     /* Customer contact: a status link by text message, the customer's own page, and the conversation saved on the job.
        The prototype has no server. Texts go out from the lead's phone, and the customer's page shows what is saved in the browser it is opened in. */
     const KUND = '#kund/', TITLE = document.title;
-    let customerPreview = '', custThanks = false;
+    let customerPreview = '', custThanks = false, custSigned = '', custWid = '';
     const custToken = () => location.hash.startsWith(KUND) ? decodeURIComponent(location.hash.slice(KUND.length)).trim() : '';
     const onCustomerPage = () => !!(customerPreview || custToken());
     const statusLink = token => location.href.split('#')[0] + KUND + encodeURIComponent(token);
@@ -909,14 +917,15 @@
     function workshopThread(j) {
         const msgs = D.messages(j), lastOwn = msgs.filter(m => m.from === 'workshop').at(-1), open = D.linkOpen(j);
         return thread(msgs, 'workshop', m => m.from === 'customer' ? (j.customer || 'Kunden') : name(m.by), m => m.from === 'customer'
-            ? (m.handled ? ' · besvarat per telefon' : '')
+            ? (m.kind === 'decision' ? ' · på statussidan' : m.handled ? ' · besvarat per telefon' : '')
             : m.notified ? ' · sms skickat' : open && m === lastOwn ? ` · <button type="button" class="linkbtn bubble-sms" data-act="msg-sms" data-id="${attr(j.id)}" data-extra="${attr(m.id)}">Skicka som sms</button>` : '');
     }
     function contactRow(j, key) {
         const msgs = D.messages(j), open = D.linkOpen(j), waiting = D.unanswered(j), sent = j.share?.sent, cust = custWord(j);
         const sentText = sent ? `Statuslänk skickad ${D.relDay(D.localDay(sent))}` : '';
-        const summary = waiting ? `Ny fråga från ${D.addressee(j.customer)}` : msgs.length ? `${msgs.length} ${msgs.length === 1 ? 'meddelande' : 'meddelanden'}, senast ${D.relDay(D.localDay(msgs.at(-1).at))}` : sentText || (open ? 'Statuslänken är inte skickad' : 'Inga meddelanden');
-        const intro = !open ? '' : !sent ? `<p class="why">Skicka en länk till ${esc(cust)}. Där syns hur det går med bilen, och ${esc(cust)} kan skriva till er i stället för att ringa.</p>` : msgs.length ? '' : `<p class="why">${esc(sentText)}. Inga meddelanden än.</p>`;
+        const lastMsg = msgs.at(-1), decided = lastMsg?.kind === 'decision' ? `${D.addressee(j.customer)} ${lastMsg.decision === 'yes' ? 'godkände arbetet' : 'sa nej till arbetet'} ${D.relDay(D.localDay(lastMsg.at))}` : '';
+        const summary = waiting && !decided ? `Ny fråga från ${D.addressee(j.customer)}` : decided ? decided : msgs.length ? `${msgs.length} ${msgs.length === 1 ? 'meddelande' : 'meddelanden'}, senast ${D.relDay(D.localDay(msgs.at(-1).at))}` : sentText || (open ? 'Statuslänken är inte skickad' : 'Inga meddelanden');
+        const intro = !open ? '' : !sent ? `<p class="why">Skicka en länk till ${esc(cust)}. Där syns hur det går med bilen, och ${esc(cust)} kan skriva till er och godkänna arbete i stället för att ringa.</p>` : msgs.length ? '' : `<p class="why">${esc(sentText)}. Inga meddelanden än.</p>`;
         const first = !sent ? btn('Skicka statuslänk', 'cust-link', { id: j.id, class: 'primary', icon: 'chat' }) : waiting ? btn('Svara', 'cust-reply', { id: j.id, class: 'primary', icon: 'chat' }) : btn('Skriv till ' + cust, 'cust-reply', { id: j.id, icon: 'chat' });
         return infoRow(key, 'Kundkontakt', summary, `${intro}${msgs.length ? workshopThread(j) : ''}${open ? rowActions(first, btn('Visa kundens sida', 'cust-preview', { id: j.id, icon: 'eye' })) : ''}`);
     }
@@ -977,6 +986,7 @@
             return `<div class="cust-page">${banner}<main class="cust-main"><section class="cust-card cust-gone"><h1>Vi hittar inte ärendet</h1><p>Kontrollera att du har öppnat hela länken från sms:et. Har du frågor kan du kontakta verkstaden direkt.</p></section></main>${foot}</div>`;
         }
         const { w: cw, j } = found, st = D.customerStatus(cw, j), hello = D.addressee(j.customer);
+        custWid = cw.id;
         document.title = `Status för din bil · ${cw.name}`;
         const head = `<header class="cust-head"><span class="cust-mark" aria-hidden="true">${esc(cw.name.trim().charAt(0).toUpperCase())}</span><span class="cust-shop"><strong>${esc(cw.name)}</strong>${cw.contact ? `<span>${esc(cw.contact)}</span>` : ''}</span></header>`;
         if (st.closed)
@@ -984,11 +994,53 @@
         const due = st.due ? `<p class="cust-due">${ic('calendar')}<span>${st.late ? 'Vi hör av oss med en ny tid för när bilen är klar.' : `Beräknas klar <strong>${esc(longDate(st.due))}</strong>`}</span></p>` : '';
         const steps = `<ol class="cust-steps" aria-label="Var bilen är">${st.steps.map(x => `<li class="step-${x.state}"${x.state === 'now' ? ' aria-current="step"' : ''}><span class="step-dot" aria-hidden="true">${x.state === 'done' ? ic('check') : ''}</span><span>${esc(x.label)}${x.state === 'done' ? '<span class="sr-only">, klart</span>' : ''}</span></li>`).join('')}</ol>`;
         const msgs = D.messages(j), last = msgs.at(-1);
-        const chat = msgs.length ? thread(msgs, 'customer', m => m.from === 'customer' ? 'Du' : `${D.member(cw, m.by)?.name || 'Verkstaden'}, ${cw.name}`, m => m === last && m.from === 'customer' ? (m.handled ? ' · besvarat per telefon' : ' · skickat till verkstaden') : '') : '';
+        const chat = msgs.length ? thread(msgs, 'customer', m => m.from === 'customer' ? 'Du' : `${D.member(cw, m.by)?.name || 'Verkstaden'}, ${cw.name}`, m => m === last && m.from === 'customer' && m.kind !== 'decision' ? (m.handled ? ' · besvarat per telefon' : ' · skickat till verkstaden') : '') : '';
         const thanks = custThanks ? `<p class="cust-thanks" role="status">${ic('check')}<span>Tack! Verkstaden har fått ditt meddelande och svarar så snart de kan.</span></p>` : '';
         return `<div class="cust-page">${banner}${head}<main class="cust-main"><p class="cust-hello">${hello === 'Kunden' ? 'Hej!' : `Hej ${esc(hello)}!`}</p><div class="cust-car">${vehicle(j, 'card')}</div>`
             + `<section class="cust-card cust-status" aria-labelledby="cust-status-title"><span class="cust-label">Status just nu</span><h1 id="cust-status-title">${esc(st.title)}</h1><p class="cust-detail">${esc(st.detail)}</p>${due}${steps}</section>`
+            + custApproval(cw, j, token) + custPhotos(j)
             + `<section class="cust-card cust-chat" aria-labelledby="cust-chat-title"><h2 id="cust-chat-title">Fråga verkstaden</h2><p class="why">Skriv här i stället för att ringa. Vi svarar här på sidan och meddelar dig med sms.</p>${chat}${thanks}<form id="cust-form" class="cust-form" data-token="${attr(token)}"><label for="cust-text" class="sr-only">Ditt meddelande till verkstaden</label><textarea id="cust-text" name="text" rows="3" maxlength="${D.MESSAGE_MAX}" required placeholder="Skriv ditt meddelande …"></textarea><div class="form-error" role="alert"></div><button type="submit" class="btn primary">${ic('send')}Skicka</button></form></section></main>${foot}</div>`;
+    }
+    /* The customer says yes, and signs with their name, to work that waits on them. One card, one decision for all of it. */
+    function custApproval(cw, j, token) {
+        const asks = D.customerAsks(cw, j);
+        if (custSigned && !asks.length)
+            return `<section class="cust-card cust-approve" aria-labelledby="cust-approve-title"><p class="cust-thanks" role="status">${ic('check')}<span id="cust-approve-title">${custSigned === 'yes' ? 'Tack! Ditt godkännande är sparat och verkstaden kan fortsätta.' : 'Vi har fått ditt svar. Verkstaden kontaktar dig.'}</span></p></section>`;
+        if (!asks.length)
+            return '';
+        const price = asks.some(x => x.keys.includes('payment')) ? D.customerPrice(j) : '', ins = asks.every(x => x.insurance);
+        const priceLine = price ? `<p class="cust-price"><span>Pris för hela jobbet</span><strong>${esc(price.replace(/\.$/, ''))}</strong></p>` : ins ? '<p class="why">Försäkringen har godkänt arbetet. Vi behöver ditt ja innan vi börjar.</p>' : asks.some(x => x.keys.includes('payment')) ? '<p class="why">Verkstaden berättar vad det kostar. Fråga oss här nedan om du vill veta mer.</p>' : '';
+        const list = `<ul class="cust-work">${asks.map(x => `<li>${ic('tool', 'sm')}<span>${esc(x.name)}${x.extra ? '<span class="why"> · upptäckt under arbetet</span>' : ''}</span></li>`).join('')}</ul>`;
+        const tids = asks.map(x => x.id).join(',');
+        return `<section class="cust-card cust-approve" aria-labelledby="cust-approve-title"><span class="cust-label">Ditt besked</span><h2 id="cust-approve-title">Vill du att vi gör ${asks.length === 1 ? 'det här' : 'det här arbetet'}?</h2>${list}${priceLine}`
+            + `<form id="cust-approve" class="cust-form" data-token="${attr(token)}" data-tids="${attr(tids)}"><label class="field"><span>Ditt namn, som signatur</span><input name="name" autocomplete="name" maxlength="80" value="" placeholder="${attr(j.customer || 'För- och efternamn')}"></label>${check('agree', 'yes', price ? 'Jag godkänner arbetet och priset.' : 'Jag godkänner arbetet.')}<div class="form-error" role="alert"></div><div class="cust-approve-foot"><button type="submit" class="btn primary">${ic('check')}Godkänn och signera</button>${btn('Nej tack', 'cust-no', { class: 'ghost' })}</div></form></section>`;
+    }
+    /* Before and after photos the workshop has chosen to show. */
+    function custPhotos(j) {
+        const ph = D.customerPhotos(j);
+        if (!ph.before.length && !ph.after.length)
+            return '';
+        const group = (label, list) => list.length ? `<h3 class="info-sub">${label}</h3><div class="photo-grid cust-photos">${list.map(p => `<figure class="photo"><img data-photo="${attr(p.id)}" alt="${attr(label + ': ' + p.name)}"></figure>`).join('')}</div>` : '';
+        return `<section class="cust-card" aria-labelledby="cust-photo-title"><h2 id="cust-photo-title">Bilder på bilen</h2>${group('Före', ph.before)}${group('Efter', ph.after)}</section>`;
+    }
+    function customerDecision(form, decision) {
+        const token = form.dataset.token, error = form.querySelector('.form-error'), fd = new FormData(form);
+        try {
+            const clone = structuredClone(state), found = D.findShared(clone.workspaces, token);
+            D.ensure(found, 'Länken gäller inte längre.');
+            D.customerDecide(found.w, token, { decision, tids: form.dataset.tids.split(','), name: fd.get('name'), agree: fd.get('agree') === 'yes' });
+            S.save(clone);
+            state = clone;
+        }
+        catch (e) {
+            error.textContent = e.message;
+            error.classList.add('show');
+            return false;
+        }
+        custSigned = decision;
+        render();
+        document.querySelector('.cust-approve')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return true;
     }
     function customerSend(form) {
         const token = form.dataset.token, error = form.querySelector('.form-error');
@@ -1261,9 +1313,14 @@
                 render();
                 return;
             }
+            if (act === 'cust-no') {
+                const form = document.getElementById('cust-approve');
+                showModal('Nej tack till arbetet?', '<p>Verkstaden gör inte arbetet och kontaktar dig om vad som händer nu. Du kan också skriva varför i rutan Fråga verkstaden.</p>', () => { closeModal(); customerDecision(form, 'no'); }, 'Ja, säg nej');
+                return;
+            }
             if (act === 'cust-preview-exit') {
                 customerPreview = '';
-                custThanks = false;
+                custThanks = false; custSigned = '';
                 render();
                 window.scrollTo(0, 0);
                 return;
@@ -1295,13 +1352,16 @@
                 case 'msg-sms':
                     smsDialog(j.id, extra);
                     break;
+                case 'photo-show':
+                    photoShowDialog(j, extra);
+                    break;
                 case 'cust-phoned':
                     closeModal();
                     mutate((cw, a) => D.answeredElsewhere(cw, a, j.id), 'Frågan är markerad som besvarad.');
                     break;
                 case 'cust-preview':
                     customerPreview = commit((cw, a) => D.shareToken(cw, a, j.id));
-                    custThanks = false;
+                    custThanks = false; custSigned = '';
                     closeModal();
                     render();
                     window.scrollTo(0, 0);
@@ -1553,7 +1613,11 @@
         }
     } if (x.closest('#dialog-form') && x.name === 'template' && x.value)
         x.form.elements.name.value = x.value; });
-    document.addEventListener('submit', async (e) => { if (e.target.id === 'cust-form') {
+    document.addEventListener('submit', async (e) => { if (e.target.id === 'cust-approve') {
+        e.preventDefault();
+        customerDecision(e.target, 'yes');
+        return;
+    } if (e.target.id === 'cust-form') {
         e.preventDefault();
         customerSend(e.target);
         return;
@@ -1577,7 +1641,7 @@
     } });
     modal.addEventListener('close', () => { if (recog) { recog.abort(); recog = null; } modalHandler = null; modalLocked = false; setTimeout(noticeCheck); });
     modal.addEventListener('cancel', e => { if (modalLocked) e.preventDefault(); });
-    addEventListener('hashchange', () => { custThanks = false; closeModal(); render(); window.scrollTo(0, 0); });
+    addEventListener('hashchange', () => { custThanks = false; custSigned = ''; closeModal(); render(); window.scrollTo(0, 0); });
     /* A message written in another tab, for example on the customer's page, shows up here without a reload. */
     addEventListener('storage', e => { if (e.key !== S.KEY || !e.newValue)
         return; const fresh = S.read(); if (!usable(fresh))

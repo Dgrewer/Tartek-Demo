@@ -67,7 +67,7 @@
             for (const t of j.tasks) {
                 need(uid(t.id) && text(t.name) && Object.hasOwn(D.MODULES, t.area) && t.area !== 'insurance' && ['private', 'insurance'].includes(t.payer) && ['repair', 'prep'].includes(t.kind) && Number.isInteger(t.version) && t.version > 0 && ['waiting', 'running', 'paused', 'done', 'cancelled'].includes(t.status) && member(t.assignee) && date(t.date) && /^\d\d:\d\d$/.test(t.time) && num(t.minutes) && t.minutes > 0 && t.minutes <= 720 && text(t.problem) && arr(t.deps) && t.deps.every(id => id !== t.id && j.tasks.some(x => x.id === id)) && t.approvals && typeof t.approvals === 'object' && (!t.resource || D.finished(t) || D.closed(j) || w.resources.some(r => r.id === t.resource && r.area === t.area)));
                 for (const [k, v] of Object.entries(t.approvals))
-                    need(Object.hasOwn(D.LABEL, k) && v && Number.isInteger(v.version) && v.version <= t.version && ['yes', 'no', 'withdrawn', 'pending'].includes(v.decision) && text(v.ref) && text(v.source) && date(v.date) && text(v.terms) && w.members.some(m => m.id === v.actor && m.role === 'admin') && (v.decision !== 'yes' || (v.ref.trim() && v.source.trim() && v.date <= D.day() && (k !== 'payment' || v.terms.trim()))));
+                    need(Object.hasOwn(D.LABEL, k) && v && Number.isInteger(v.version) && v.version <= t.version && ['yes', 'no', 'withdrawn', 'pending'].includes(v.decision) && text(v.ref) && text(v.source) && date(v.date) && text(v.terms) && (v.actor === 'customer' || w.members.some(m => m.id === v.actor && m.role === 'admin')) && (v.decision !== 'yes' || (v.ref.trim() && v.source.trim() && v.date <= D.day() && (k !== 'payment' || v.terms.trim()))));
                 if (!D.closed(j) && !D.finished(t)) {
                     need(t.area === 'core' || w.modules.includes(t.area));
                     need(t.payer !== 'insurance' || w.modules.includes('insurance'));
@@ -76,7 +76,7 @@
                     need(D.approval(w, j, t).code === 'go' && !D.closed(j));
             }
             for (const p of j.photos)
-                need(uid(p.id) && text(p.name) && text(bundle.photos[p.id]) && /^data:image\/(jpeg|png|webp|gif);base64,/.test(bundle.photos[p.id]) && bundle.photos[p.id].length < 8500000);
+                need(uid(p.id) && text(p.name) && (p.show === undefined || ['before', 'after'].includes(p.show)) && text(bundle.photos[p.id]) && /^data:image\/(jpeg|png|webp|gif);base64,/.test(bundle.photos[p.id]) && bundle.photos[p.id].length < 8500000);
             for (const s of j.supplements)
                 need(uid(s.id) && text(s.text) && ['new', 'reviewed'].includes(s.status) && (!s.photoId || j.photos.some(p => p.id === s.photoId)));
             for (const p of j.parts)
@@ -87,7 +87,7 @@
             if (j.share !== undefined)
                 need(j.share && uid(j.share.token) && text(j.share.sent));
             if (j.messages !== undefined)
-                need(objects(j.messages) && unique(j.messages.map(m => m.id)) && j.messages.every(m => uid(m.id) && ['customer', 'workshop'].includes(m.from) && text(m.text) && m.text.trim() && m.text.length <= D.MESSAGE_MAX && text(m.at) && (m.from === 'customer' || member(m.by)) && ['notified', 'handled'].every(k => m[k] === undefined || text(m[k]))));
+                need(objects(j.messages) && unique(j.messages.map(m => m.id)) && j.messages.every(m => uid(m.id) && ['customer', 'workshop'].includes(m.from) && text(m.text) && m.text.trim() && m.text.length <= D.MESSAGE_MAX && text(m.at) && (m.from === 'customer' || member(m.by)) && (m.kind === undefined || (m.kind === 'decision' && m.from === 'customer' && ['yes', 'no'].includes(m.decision))) && ['notified', 'handled'].every(k => m[k] === undefined || text(m[k]))));
         }
         need(unique(w.jobs.map(j => j.share?.token).filter(Boolean)));
         /* Notes about customers and cars came later. Older backups have none. */

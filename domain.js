@@ -673,7 +673,7 @@
         }
         else if (customerWait) {
             title = 'Vi behöver ditt besked';
-            detail = 'Vi kontaktar dig om nästa steg. Du kan också skriva till oss här.';
+            detail = customerAsks(w, j).length ? 'Godkänn arbetet här nedan, eller skriv till oss om du har frågor.' : 'Vi kontaktar dig om nästa steg. Du kan också skriva till oss här.';
         }
         else if (partWait) {
             title = 'Vi väntar på en reservdel';
@@ -690,6 +690,76 @@
         const steps = [['in', 'Inlämnad'], ...(j.case ? [['insurer', `Besked från ${company}`]] : []), ['repair', 'Reparation'], ['ready', 'Klar att hämta'], ['out', 'Hämtad']];
         const at = step === 'done' ? steps.length : steps.findIndex(([k]) => k === step);
         return { closed: false, title, detail, due: step === 'done' || step === 'ready' ? '' : j.due, late: j.due < day(), steps: steps.map(([, label], i) => ({ label, state: i < at ? 'done' : i === at ? 'now' : 'next' })) };
+    }
+    /* Before and after photos the workshop chooses to show on the customer's page. show: 'before', 'after' or nothing (only the workshop sees it). */
+    const PHOTO_SHOW = { before: 'Före', after: 'Efter' };
+    function showPhoto(w, a, jid, pid, show) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid), p = j.photos.find(x => x.id === pid);
+        ensure(p, 'Fotot finns inte på jobbet.');
+        ensure(!show || Object.hasOwn(PHOTO_SHOW, show), 'Ogiltigt val.');
+        if ((p.show || '') === (show || ''))
+            return;
+        if (show)
+            p.show = show;
+        else
+            delete p.show;
+        note(w, j, a, show ? `Foto visas för kunden (${PHOTO_SHOW[show].toLowerCase()}): ${p.name}` : `Foto visas inte längre för kunden: ${p.name}`);
+    }
+    const customerPhotos = j => linkOpen(j) ? { before: j.photos.filter(p => p.show === 'before'), after: j.photos.filter(p => p.show === 'after') } : { before: [], after: [] };
+    /* What the customer can say yes to on the status page: open work that waits only on the customer's order or price approval.
+       A task the customer or the insurer has already said no to is left to the workshop. */
+    const customerWork = t => { const n = t.name.replace(/^tillägg:\s*/i, '').trim(); return n.charAt(0).toUpperCase() + n.slice(1); };
+    function customerAsks(w, j) {
+        if (!linkOpen(j) || j.stage === 'draft')
+            return [];
+        return j.tasks.filter(t => !finished(t)).flatMap(t => {
+            const a = approval(w, j, t);
+            if (a.code !== 'wait' || !a.missing)
+                return [];
+            const m = missingFor(t, a.missing);
+            return m.insurer ? [] : [{ id: t.id, name: customerWork(t), extra: /^tillägg:/i.test(t.name), keys: m.keys, insurance: t.payer === 'insurance' }];
+        });
+    }
+    const kr = n => Math.round(n).toLocaleString('sv-SE').replace(/\u00a0/g, ' ') + ' kr';
+    /* The price in words the customer can say yes to. Empty when the workshop has not set one. */
+    function customerPrice(j) {
+        const p = j.price || {};
+        if (!p.base)
+            return '';
+        if (p.form === 'fixed')
+            return `Fast pris ${kr(p.base)}.`;
+        if (p.form === 'ceiling')
+            return `Högst ${kr(p.base)}.`;
+        if (p.form === 'running')
+            return `Löpande pris. Uppskattat ${kr(p.base)}.`;
+        const margin = Math.min(p.base * (p.percent || 0) / 100, p.cap ?? Infinity);
+        return margin > 0 ? `Ungefär ${kr(p.base)}, högst ${kr(p.base + margin)}.` : `Ungefär ${kr(p.base)}.`;
+    }
+    /* The customer answers on the status page. Yes needs a typed name as the signature; it is stored with the answer and shown to the workshop.
+       tids: the tasks the customer saw, so an answer never covers work that was added after the page was opened. */
+    function customerDecide(w, token, input) {
+        const j = w.jobs.find(j => j.share?.token === token);
+        ensure(j && linkOpen(j), 'Länken gäller inte längre.');
+        const asks = customerAsks(w, j), tids = input.tids || [];
+        ensure(tids.length && tids.every(id => asks.some(x => x.id === id)), 'Arbetet har ändrats. Ladda om sidan och försök igen.');
+        ensure(['yes', 'no'].includes(input.decision), 'Ogiltigt svar.');
+        const signer = String(input.name || '').replace(/\s+/g, ' ').trim();
+        ensure(input.decision === 'no' || signer.length >= 2, 'Skriv ditt namn för att signera.');
+        ensure(signer.length <= 80, 'Namnet är för långt.');
+        ensure(input.decision === 'no' || input.agree, 'Kryssa i att du godkänner arbetet och priset.');
+        const who = signer || j.customer || 'Kunden', at = now(), price = customerPrice(j), chosen = asks.filter(x => tids.includes(x.id));
+        for (const x of chosen) {
+            const t = j.tasks.find(t => t.id === x.id);
+            for (const k of x.keys)
+                t.approvals[k] = { version: t.version, decision: input.decision, ref: input.decision === 'yes' ? `Signerat av ${who} på statussidan` : 'Nej på statussidan', source: 'Kunden via statussidan', date: day(), terms: k === 'payment' ? (price || j.price?.terms || 'Enligt verkstadens prisuppgift') : '', registered: at, actor: 'customer', ...(input.decision === 'yes' ? { signed: who } : {}) };
+            j.history.unshift({ at, actor: who, text: `${t.name} · ${x.keys.map(k => LABEL[k]).join(', ')}: ${input.decision === 'yes' ? `godkänt och signerat av ${who}` : 'kunden sa nej'} på statussidan${x.keys.includes('payment') && price ? ' · ' + price : ''}` });
+        }
+        const list = chosen.map(x => x.name.toLowerCase()).join(', ');
+        const text = input.decision === 'yes' ? `Jag godkänner: ${list}.${chosen.some(x => x.keys.includes('payment')) && price ? ' Pris: ' + price : ''}\nSignerat: ${who}` : `Nej tack till: ${list}.`;
+        const m = { id: uid(), from: 'customer', kind: 'decision', decision: input.decision, text, at, ...(input.decision === 'yes' ? { handled: at } : {}) };
+        j.messages = [...messages(j), m];
+        return m;
     }
     /* Notes about a customer or a car. They belong to the workshop, not to one job, so they show up again on the next job for the same customer or car.
        Only leads see and write them. The customer never sees them. A car is known by its registration number, a customer by the name on the job. */
@@ -1003,7 +1073,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

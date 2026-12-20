@@ -781,3 +781,23 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
     .three-foot .foot-gap { display: none; }
 }
 .jobs-older { margin-top: 14px; font-size: 1rem; }
+
+/* Etapp 3: the customer's approval and before/after photos. */
+.cust-approve { border-color: #e7c7a6; box-shadow: inset 4px 0 0 var(--orange); }
+.cust-approve h2, .cust-card h2 { font-size: 1.25rem; }
+.cust-work { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.cust-work li { display: flex; align-items: flex-start; gap: 10px; font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+.cust-work .icon { flex-shrink: 0; margin-top: 3px; color: var(--muted); }
+.cust-work .why { font-weight: 500; }
+.cust-price { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; background: #f2f5f4; }
+.cust-price span { font-size: 1rem; color: var(--muted); }
+.cust-price strong { font-size: 1.125rem; }
+.cust-approve .checkbox-line { font-size: 1.0625rem; }
+.cust-approve-foot { display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 8px; }
+.cust-approve-foot .btn { justify-self: auto; }
+@media (max-width: 520px) { .cust-approve-foot { flex-direction: column-reverse; } .cust-approve-foot .btn { width: 100%; } }
+.cust-photos { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: 4px 0 6px; }
+.cust-photos .photo img { height: 120px; }
+.photo .photo-show { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 6px 4px; font-size: 1rem; text-align: left; }
+.photo .linkbtn.photo-show.on { color: var(--green); font-weight: 650; }
+.cust-photos figure.photo { margin: 0; }
