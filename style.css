@@ -801,3 +801,14 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 .photo .photo-show { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 6px 4px; font-size: 1rem; text-align: left; }
 .photo .linkbtn.photo-show.on { color: var(--green); font-weight: 650; }
 .cust-photos figure.photo { margin: 0; }
+
+/* Etapp 4: import of jobs from Excel or CSV. */
+.import-sum { font-size: 1.125rem; margin: 4px 0 8px; }
+.import-list { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
+.import-list li { padding: 8px 10px; border-radius: 8px; background: #f2f5f4; overflow-wrap: anywhere; }
+.import-skip, .import-map { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 6px; }
+.import-skip summary, .import-map summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 650; }
+.import-skip ul { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.import-map .form-grid { margin-top: 8px; }
+.jobs-empty { display: grid; gap: 8px; justify-items: center; }
+.jobs-empty .btn-row { justify-content: center; margin-top: 6px; }

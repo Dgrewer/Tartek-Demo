@@ -10,6 +10,7 @@
         yellow: ['Gul', '#F2C230'],
     });
     const carColor = value => Object.hasOwn(CAR_COLORS, value) ? value : '';
+    const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
     const uid = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
     const day = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
     const now = () => new Date().toISOString();
@@ -343,7 +344,7 @@
             return out;
         }
         if (j.stage === 'draft')
-            add('draft', 'Gör klart arbetsordern', 'Arbetsmoment och beställning saknas.', 80, today);
+            add('draft', 'Gör klart arbetsordern', j.imported ? 'Importerat jobb. Lägg till arbetsmoment och beställning.' : 'Arbetsmoment och beställning saknas.', 80, j.imported ? [today, addDays(j.due, -1)].sort()[1] : today);
         const fresh = j.supplements.find(s => s.status === 'new');
         if (fresh)
             add('supplement', 'Bedöm den nya skadan', `${member(w, fresh.actor)?.name || 'En medarbetare'} hittade: ${fresh.text}`, 95, today);
@@ -690,6 +691,100 @@
         const steps = [['in', 'Inlämnad'], ...(j.case ? [['insurer', `Besked från ${company}`]] : []), ['repair', 'Reparation'], ['ready', 'Klar att hämta'], ['out', 'Hämtad']];
         const at = step === 'done' ? steps.length : steps.findIndex(([k]) => k === step);
         return { closed: false, title, detail, due: step === 'done' || step === 'ready' ? '' : j.due, late: j.due < day(), steps: steps.map(([, label], i) => ({ label, state: i < at ? 'done' : i === at ? 'now' : 'next' })) };
+    }
+    /* Import from Excel or CSV, when a workshop starts using the app. Each row becomes a job draft. Nothing is guessed silently:
+       the lead sees every row that will be added or skipped, and why, before anything is saved. */
+    const IMPORT_MAX = 500;
+    const IMPORT_FIELDS = [
+        ['reg', 'Registreringsnummer', /^(reg|regnr|regnummer|registreringsnummer|registreringsnr|reg\s*nr|bilnummer|plåt)$/],
+        ['car', 'Bilmodell', /^(bil|bilmodell|modell|märke|fabrikat|märke och modell|fordon)$/],
+        ['customer', 'Kund', /^(kund|kundnamn|namn|ägare|bilägare|kontaktperson)$/],
+        ['contact', 'Mobilnummer', /^(mobil|mobilnummer|telefon|telefonnummer|tel|telnr|nummer|kontakt)$/],
+        ['description', 'Vad ska göras', /^(beskrivning|arbete|vad ska göras|skada|uppdrag|åtgärd|jobb|notering|kommentar)$/],
+        ['due', 'Lämnas ut', /^(klar|klart|lämnas ut|utlämning|leverans|leveransdatum|klardatum|datum|färdig)$/],
+        ['carColor', 'Färg', /^(färg|bilfärg|kulör)$/]
+    ];
+    const headKey = h => String(h ?? '').toLowerCase().replace(/[._:\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    /* Reads text from a CSV file as Excel saves it: semicolon, comma or tab, with quoted fields. */
+    function parseCSV(text) {
+        const src = String(text ?? '').replace(/^\uFEFF/, ''), first = src.split(/\r?\n/).find(l => l.trim()) || '';
+        const sep = [';', '\t', ','].map(c => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+        const rows = [];
+        let row = [], cell = '', quoted = false;
+        for (let i = 0; i < src.length; i++) {
+            const c = src[i];
+            if (quoted) {
+                if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; }
+                else if (c === '"') quoted = false;
+                else cell += c;
+            }
+            else if (c === '"' && !cell.trim()) { quoted = true; cell = ''; }
+            else if (c === sep) { row.push(cell); cell = ''; }
+            else if (c === '\n' || c === '\r') {
+                if (c === '\r' && src[i + 1] === '\n') i++;
+                row.push(cell); rows.push(row); row = []; cell = '';
+            }
+            else cell += c;
+        }
+        if (cell || row.length) { row.push(cell); rows.push(row); }
+        return rows.map(r => r.map(x => x.trim())).filter(r => r.some(Boolean));
+    }
+    /* Which column holds what, from the header row. Each field gets at most one column. */
+    function guessColumns(headers) {
+        const map = {}, used = new Set();
+        for (const [key, , re] of IMPORT_FIELDS) {
+            const i = headers.findIndex((h, i) => !used.has(i) && re.test(headKey(h)));
+            map[key] = i;
+            if (i >= 0) used.add(i);
+        }
+        return map;
+    }
+    const pad = n => String(n).padStart(2, '0');
+    /* A date as written in Swedish files: 2026-12-24, 24/12/2026, 24.12.2026, 24/12, or an Excel date number. Empty when it cannot be read. */
+    function readDay(value) {
+        const v = String(value ?? '').trim();
+        if (!v) return '';
+        let y, m, d, r;
+        if ((r = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) [, y, m, d] = r;
+        else if ((r = v.match(/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?$/))) { [, d, m, y] = r; y = y ? (y.length === 2 ? '20' + y : y) : day().slice(0, 4); }
+        else if (/^\d{5}(\.\d+)?$/.test(v)) { const x = new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(v)) * 86400000); [y, m, d] = [x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate()]; }
+        else return '';
+        const x = new Date(Number(y), Number(m) - 1, Number(d));
+        if (x.getFullYear() !== Number(y) || x.getMonth() !== Number(m) - 1 || x.getDate() !== Number(d) || Number(y) < 2000 || Number(y) > 2100) return '';
+        return `${y}-${pad(m)}-${pad(d)}`;
+    }
+    const COLOR_WORDS = Object.fromEntries(Object.entries(CAR_COLORS).map(([k, [name]]) => [name.toLowerCase(), k]));
+    const readColor = v => { const t = String(v || '').trim().toLowerCase(); return COLOR_WORDS[t] || COLOR_WORDS[t.replace(/a$/, '')] || (/metallic|metall/.test(t) && COLOR_WORDS[t.split(/\s/)[0]]) || ''; };
+    /* rows: the file's rows, the first being the header. map: field → column index (-1 for none).
+       Returns the jobs to add and the rows skipped, each with its row number in the file. */
+    function importPlan(w, rows, map) {
+        const body = rows.slice(1), add = [], skip = [], seen = new Set(w.jobs.filter(j => !closed(j)).map(j => regKey(j.reg)));
+        const get = (r, k) => map[k] >= 0 ? String(r[map[k]] ?? '').trim() : '';
+        body.forEach((r, i) => {
+            const line = i + 2, reg = get(r, 'reg').replace(/\s+/g, ' ').toUpperCase(), key = regKey(reg);
+            if (!r.some(x => String(x).trim())) return;
+            if (!key) return skip.push({ line, reason: 'Registreringsnummer saknas' });
+            if (reg.length > 24) return skip.push({ line, reg, reason: 'Registreringsnumret är för långt' });
+            if (seen.has(key)) return skip.push({ line, reg, reason: add.some(x => regKey(x.reg) === key) ? 'Står redan på en rad ovanför' : 'Finns redan som pågående jobb' });
+            if (add.length >= IMPORT_MAX) return skip.push({ line, reg, reason: `Högst ${IMPORT_MAX} jobb åt gången` });
+            seen.add(key);
+            const rawDue = get(r, 'due'), due = readDay(rawDue);
+            add.push({ line, reg, car: get(r, 'car').slice(0, 80), customer: get(r, 'customer').slice(0, 80), contact: get(r, 'contact').slice(0, 80), description: get(r, 'description').slice(0, 1000), due, dueUnread: !!rawDue && !due, carColor: readColor(get(r, 'carColor')) });
+        });
+        return { add, skip };
+    }
+    /* Adds the planned jobs as drafts. An imported draft asks to be completed the day before it is due, so a big import does not fill Idag. */
+    function importJobs(w, a, plan, fileName = '') {
+        requireAdmin(w, a);
+        ensure(plan.add.length, 'Det finns inga jobb att lägga in.');
+        const made = [];
+        for (const x of [...plan.add].reverse()) {
+            const j = createJob(w, a, { reg: x.reg, car: x.car, customer: x.customer, contact: x.contact, description: x.description || 'Ej beskrivet i filen', due: x.due || day(3), carColor: x.carColor });
+            j.imported = day();
+            j.history[0].text = `Importerat från ${fileName ? fileName : 'fil'}, rad ${x.line}.`;
+            made.push(j);
+        }
+        return made.reverse();
     }
     /* Before and after photos the workshop chooses to show on the customer's page. show: 'before', 'after' or nothing (only the workshop sees it). */
     const PHOTO_SHOW = { before: 'Före', after: 'Efter' };
@@ -1073,7 +1168,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

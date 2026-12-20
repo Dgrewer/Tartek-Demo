@@ -86,6 +86,7 @@
             /* Customer contact came later. Older backups have neither field. */
             if (j.share !== undefined)
                 need(j.share && uid(j.share.token) && text(j.share.sent));
+            need(j.imported === undefined || date(j.imported));
             if (j.messages !== undefined)
                 need(objects(j.messages) && unique(j.messages.map(m => m.id)) && j.messages.every(m => uid(m.id) && ['customer', 'workshop'].includes(m.from) && text(m.text) && m.text.trim() && m.text.length <= D.MESSAGE_MAX && text(m.at) && (m.from === 'customer' || member(m.by)) && (m.kind === undefined || (m.kind === 'decision' && m.from === 'customer' && ['yes', 'no'].includes(m.decision))) && ['notified', 'handled'].every(k => m[k] === undefined || text(m[k]))));
         }
@@ -110,5 +111,57 @@
                 s.photoId = map.get(s.photoId);
     } await tx('readwrite', s => { for (const [id, b] of blobs)
         s.put(b, key(w.id, id)); }); return w; }
-    root.TarTekStorage = { KEY, read, save, put, get, remove, exportWorkspace, importWorkspace, validate, useMemory, get issue() { return issue; } };
+    /* Reads the first sheet of an Excel file (.xlsx) or a CSV file into rows of text. No library: an .xlsx file is a zip archive of XML,
+       which the browser can unpack itself. The old .xls format is not supported. */
+    async function inflate(bytes) { const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')); return new Uint8Array(await new Response(s).arrayBuffer()); }
+    async function unzip(buf, wanted) {
+        const v = new DataView(buf), out = {};
+        let end = -1;
+        for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--)
+            if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+        if (end < 0) throw Error('Filen går inte att läsa som Excel. Spara den som .xlsx eller .csv och försök igen.');
+        let p = v.getUint32(end + 16, true);
+        const count = v.getUint16(end + 10, true), dec = new TextDecoder();
+        for (let n = 0; n < count; n++) {
+            if (v.getUint32(p, true) !== 0x02014b50) break;
+            const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true), extra = v.getUint16(p + 30, true), comment = v.getUint16(p + 32, true), local = v.getUint32(p + 42, true);
+            const name = dec.decode(new Uint8Array(buf, p + 46, nameLen));
+            if (wanted(name)) {
+                const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true), raw = new Uint8Array(buf, start, size);
+                out[name] = dec.decode(method === 8 ? await inflate(raw) : raw);
+            }
+            p += 46 + nameLen + extra + comment;
+        }
+        return out;
+    }
+    const colIndex = ref => { let n = 0; for (const c of String(ref).replace(/\d+$/, '')) n = n * 26 + c.charCodeAt(0) - 64; return n - 1; };
+    async function readXlsx(buf) {
+        const files = await unzip(buf, n => /^xl\/(sharedStrings\.xml|workbook\.xml|_rels\/workbook\.xml\.rels|worksheets\/[^/]+\.xml)$/.test(n)), xml = t => new DOMParser().parseFromString(t || '<x/>', 'application/xml');
+        const shared = [...xml(files['xl/sharedStrings.xml']).getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join(''));
+        const firstSheet = xml(files['xl/workbook.xml']).getElementsByTagName('sheet')[0], rid = firstSheet?.getAttribute('r:id') || firstSheet?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+        const rel = [...xml(files['xl/_rels/workbook.xml.rels']).getElementsByTagName('Relationship')].find(r => r.getAttribute('Id') === rid)?.getAttribute('Target') || '';
+        const path = rel ? 'xl/' + rel.replace(/^\/?xl\//, '').replace(/^\.\//, '') : Object.keys(files).filter(n => n.startsWith('xl/worksheets/')).sort()[0];
+        if (!files[path]) throw Error('Hittar inget blad i Excel-filen.');
+        const rows = [];
+        for (const r of xml(files[path]).getElementsByTagName('row')) {
+            const row = [];
+            for (const c of r.getElementsByTagName('c')) {
+                const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0]?.textContent ?? '', i = colIndex(c.getAttribute('r') || '') ;
+                const value = t === 's' ? shared[Number(v)] ?? '' : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : t === 'b' ? (v === '1' ? 'Ja' : 'Nej') : v;
+                row[i >= 0 ? i : row.length] = String(value).trim();
+            }
+            rows.push(Array.from(row, x => x ?? ''));
+        }
+        return rows.filter(r => r.some(Boolean));
+    }
+    async function readTable(file) {
+        const name = (file.name || '').toLowerCase(), buf = await file.arrayBuffer(), head = new Uint8Array(buf.slice(0, 4));
+        if (name.endsWith('.xls') && !(head[0] === 0x50 && head[1] === 0x4b)) throw Error('Det gamla Excel-formatet .xls går inte att läsa. Spara filen som .xlsx eller .csv i Excel och försök igen.');
+        if (head[0] === 0x50 && head[1] === 0x4b) return readXlsx(buf);
+        let text;
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+        catch { text = new TextDecoder('windows-1252').decode(buf); }
+        return root.TarTekDomain.parseCSV(text);
+    }
+    root.TarTekStorage = { readTable, KEY, read, save, put, get, remove, exportWorkspace, importWorkspace, validate, useMemory, get issue() { return issue; } };
 })(globalThis);
