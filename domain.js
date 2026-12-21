@@ -387,6 +387,16 @@
         ensure(DEFAULT_PRESETS.some(p => p.key === key), 'Snabbvalet saknas.');
         w.presetsHidden = presetsHidden(w).filter(k => k !== key);
     }
+    /* F7: the supplier says the part comes later. The job gets a new day to follow it up. */
+    function partLater(w, a, jid, pid, date) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid), p = j.parts.find(x => x.id === pid);
+        ensure(p && p.status !== 'received', 'Delen är redan registrerad.');
+        ensure(!closed(j), 'Jobbet är avslutat.');
+        ensure(/^\d{4}-\d\d-\d\d$/.test(date || '') && date >= day(), 'Välj en dag från och med idag.');
+        j.followup = date;
+        note(w, j, a, `Leverantören: ${p.name} har inte kommit. Följs upp ${relDay(date)}.`);
+    }
     const findReminder = (w, id) => { const r = w.reminders.find(x => x.id === id); ensure(r, 'Påminnelsen saknas.'); return r; };
     /* Move to a new day and maybe a time. Snoozing is the same thing: "om 1 timme" is today at a later time. */
     function moveReminder(w, a, id, date, time = '') {
@@ -1383,7 +1393,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { reminderPresets, presetList, savePreset, removePreset, restorePreset, DEFAULT_PRESETS, PRESET_DAYS, PRESET_LABEL_MAX, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_ASK_DAYS, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { partLater, reminderPresets, presetList, savePreset, removePreset, restorePreset, DEFAULT_PRESETS, PRESET_DAYS, PRESET_LABEL_MAX, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_ASK_DAYS, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else
