@@ -939,9 +939,12 @@ dialog.alarm-dialog .dialog-head h2 { color: #fff; }
 /* G9: dag som knappar, kalendern bara vid Välj dag */
 .day-field input[type=date]{margin-top:10px}.day-field input[hidden],.time-note[hidden]{display:none}
 /* Hold to ask: the menu row's rainbow line at start, and the hints. */
-.bottom-nav.sweep::after { content: ''; position: absolute; left: 0; right: 0; top: -2px; height: 3px; background: linear-gradient(90deg, #ff4d4d, #ff9f1a, #ffe14d, #3ccf6e, #2fb5ff, #6b5cff, #d04dff, #ff4d4d, #ff9f1a, #ffe14d, #3ccf6e, #2fb5ff, #6b5cff, #d04dff, #ff4d4d); background-size: 200% 100%; opacity: 0; pointer-events: none; animation: nav-sweep 2.4s linear var(--spin-delay, 0ms) 1 both; }
+.more-links .side-row.sweep { position: relative; }
+.bottom-nav.sweep::after, .more-links .side-row.sweep::after { content: ''; position: absolute; left: 0; right: 0; top: -2px; height: 3px; background: linear-gradient(90deg, #ff4d4d, #ff9f1a, #ffe14d, #3ccf6e, #2fb5ff, #6b5cff, #d04dff, #ff4d4d, #ff9f1a, #ffe14d, #3ccf6e, #2fb5ff, #6b5cff, #d04dff, #ff4d4d); background-size: 200% 100%; opacity: 0; pointer-events: none; animation: nav-sweep 2.4s linear var(--spin-delay, 0ms) 1 both; }
 @keyframes nav-sweep { 0% { background-position: 0% 0; opacity: 0; } 8% { opacity: 1; } 90% { opacity: 1; } 100% { background-position: -200% 0; opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .bottom-nav.sweep::after { animation: none; } }
+/* On the Assistent row the line runs along the bottom edge. */
+.more-links .side-row.sweep::after { top: auto; bottom: 0; }
+@media (prefers-reduced-motion: reduce) { .bottom-nav.sweep::after, .more-links .side-row.sweep::after { animation: none; } }
 .hold-tip, .hold-done { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; color: var(--muted); }
 .hold-tip .icon, .hold-done .icon { flex-shrink: 0; margin-top: 3px; }
 .hold-done { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--green-bg); color: var(--green); }

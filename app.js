@@ -195,7 +195,11 @@
         if (!before || [...now].some(k => !before.has(k))) spin();
         if (!before) sweepOnStart();
         seenNews.set(me, now); }
+    let renderedView = '', moreSweepAt = -1e9;
     function render() {
+        /* Mer → Assistent gets the rainbow line each time Mer is opened, until a hold has opened the assistant. */
+        if (view === 'more' && renderedView !== 'more' && !holdHint.done && !matchMedia('(prefers-reduced-motion: reduce)').matches) moreSweepAt = performance.now();
+        renderedView = view;
         for (const url of photoURLs)
             URL.revokeObjectURL(url);
         photoURLs = [];
@@ -371,7 +375,7 @@
     function moreView() {
         const links = role === 'admin' ? [['nav', 'assistant', 'Assistent', 'spark', `Fråga om läget eller skapa en påminnelse. Håll in ${smallScreen() ? 'loggan eller menyraden' : 'loggan'} för att fråga direkt.`], ['nav', 'reminders', 'Påminnelser', 'bell', 'Sådant du vill bli påmind om, med eller utan klockslag.'], ['nav', 'settings', 'Inställningar', 'settings', 'Företag, områden, medarbetare och säkerhetskopia.']] : [];
         const splitButton = role === 'admin' && w().members.some(m => m.role === 'employee' && !m.noApp) ? `<div class="full split-toggle">${btn(split ? 'Stäng delad vy' : 'Visa delad vy', 'split', { icon: 'layout' })}</div>` : '';
-        return `<div class="page-head"><div><h1>Mer</h1></div></div>${links.length ? `<div class="panel today-list more-links">${links.map(([act, v, n, i, help]) => `<button type="button" class="side-row" data-act="${act}" data-extra="${v}">${ic(i)}<span class="line-main"><strong class="todo">${n}</strong><span class="why">${help}</span></span>${ic('chev')}</button>`).join('')}</div>` : ''}<section class="more-demo"><h2>Demo</h2><div class="panel panel-pad form-grid"><label class="field">Arbetsplats${workspaceSelect()}</label><label class="field">Visa som${roleSelect()}</label>${splitButton}<p class="why full">Fiktiv lokal demo. Ingen inloggning och ingen synk mellan enheter.</p></div></section>`;
+        return `<div class="page-head"><div><h1>Mer</h1></div></div>${links.length ? `<div class="panel today-list more-links">${links.map(([act, v, n, i, help]) => { const t = performance.now() - moreSweepAt, sweeping = v === 'assistant' && t < SPIN_MS; return `<button type="button" class="side-row${sweeping ? ' sweep' : ''}"${sweeping ? ` style="--spin-delay:-${Math.round(t)}ms"` : ''} data-act="${act}" data-extra="${v}">${ic(i)}<span class="line-main"><strong class="todo">${n}</strong><span class="why">${help}</span></span>${ic('chev')}</button>`; }).join('')}</div>` : ''}<section class="more-demo"><h2>Demo</h2><div class="panel panel-pad form-grid"><label class="field">Arbetsplats${workspaceSelect()}</label><label class="field">Visa som${roleSelect()}</label>${splitButton}<p class="why full">Fiktiv lokal demo. Ingen inloggning och ingen synk mellan enheter.</p></div></section>`;
     }
     /* V3 Jobb (bild 1): grouped by the same status as in every other view, one row per car. */
     const JOB_GROUPS = ['stopped', 'waiting', 'ready', 'running', 'done'];
