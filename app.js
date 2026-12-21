@@ -662,15 +662,17 @@
     /* iPhone visar bara tangentbordet när fältet markeras direkt i en fingerhändelse. Testet på iPhone visade att det fungerar när fältet markeras i touchend, men inte i tidtagare, pointerup eller click. Därför öppnas frågerutan först när fingret släpps. */
     let armedAsk = false;
     const needsKeyboard = () => !SR || ((navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)));
-    function openAsk() {
+    function openAsk(focus = true) {
         const home = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-        const tip = SR && home ? 'Tal direkt i loggan fungerar inte i hemskärmsappen på iPhone. Tryck på mikrofonen på tangentbordet och tala, så skriver telefonen det du säger. Tryck sedan på Fråga. Eller öppna TarTek i Safari.' : 'Den här webbläsaren kan inte tolka tal. Tryck på mikrofonen på tangentbordet och tala, eller skriv frågan.';
+        const tip = SR && home ? (focus ? '' : 'Släpp, så kommer tangentbordet. ') + 'Tryck på mikrofonen på tangentbordet och tala, så skriver telefonen det du säger. Tryck sedan på Fråga.' : 'Den här webbläsaren kan inte tolka tal. Tryck på mikrofonen på tangentbordet och tala, eller skriv frågan.';
         showModal('Fråga assistenten', `<p class="muted">${esc(tip)}</p><div class="field full"><label for="ask-q">Din fråga</label><input id="ask-q" name="q" type="text" autocomplete="off" enterkeyhint="send" placeholder="Till exempel: Vad gör Samir imorgon?"></div>`, fd => { const text = String(fd.get('q') || '').trim(); if (!text) throw new Error('Säg eller skriv din fråga först.'); setTimeout(() => ask(text, true)); }, 'Fråga', { cls: 'ask-form' });
-        document.querySelector('#modal input[name=q]')?.focus();
+        if (focus)
+            document.querySelector('#modal input[name=q]')?.focus();
     }
     function listen(fromHold = false) {
         globalThis.speechSynthesis?.cancel();
-        if (needsKeyboard()) { if (fromHold) armedAsk = true; else openAsk(); return; }
+        /* Held: the question window opens at once while the finger is still down. The keyboard (with its microphone) comes when the finger lets go, which is the only moment iPhone allows it. */
+        if (needsKeyboard()) { if (fromHold) { armedAsk = true; openAsk(false); } else openAsk(); return; }
         recog?.abort();
         heard = '';
         const r = new SR();
@@ -686,10 +688,20 @@
     /* Hold the logo, or anywhere on the menu row at the bottom of the phone, to talk. A short tap does what it always does.
        While the menu row is held it turns peach until the finger lets go. */
     const HOLD = '.brand-btn, .bottom-nav';
+    /* A short tick when the hold is long enough. Android vibrates. iPhone has no vibration for web pages; from iOS 18 Safari gives a haptic tick when a switch is toggled, so a hidden one is toggled. Where neither exists, nothing happens. */
+    function tick() {
+        if (typeof navigator.vibrate === 'function' && navigator.vibrate(15)) return;
+        try {
+            const label = document.createElement('label'), box = document.createElement('input');
+            box.type = 'checkbox'; box.setAttribute('switch', ''); box.tabIndex = -1;
+            label.setAttribute('aria-hidden', 'true'); label.style.cssText = 'position:fixed;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+            label.append(box); document.body.append(label); label.click(); label.remove();
+        } catch { /* no haptics here */ }
+    }
     let pressTimer = 0, longPressed = false, noSelectUntil = 0;
     /* The listening window opens while the finger is still down. The dimmed backdrop leaves the held row clear, so the peach shows until release. */
     const holdRow = on => { const row = document.querySelector('.bottom-nav'); if (!row || (!on && !row.classList.contains('holding'))) return; row.classList.toggle('holding', on); modal.style.setProperty('--hold-h', on ? row.offsetHeight + 'px' : '0px'); modal.classList.toggle('row-held', on); };
-    app.addEventListener('pointerdown', e => { const b = e.target.closest(HOLD); if (!b || (b.matches('.bottom-nav') && role !== 'admin')) return; longPressed = false; noSelectUntil = Date.now() + 1500; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; if (b.matches('.bottom-nav')) holdRow(true); navigator.vibrate?.(15); listen(true); }, 450); });
+    app.addEventListener('pointerdown', e => { const b = e.target.closest(HOLD); if (!b || (b.matches('.bottom-nav') && role !== 'admin')) return; longPressed = false; noSelectUntil = Date.now() + 1500; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; if (b.matches('.bottom-nav')) holdRow(true); tick(); listen(true); }, 450); });
     for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
         app.addEventListener(type, () => clearTimeout(pressTimer));
     for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel'])
@@ -705,7 +717,7 @@
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement; if (Date.now() < noSelectUntil || el?.closest?.(HOLD)) e.preventDefault(); }, true);
     /* Fingret släpps: öppna frågerutan och markera fältet i samma fingerhändelse. */
-    const release = e => { if (!armedAsk) return; armedAsk = false; e?.cancelable && e.preventDefault(); /* utan detta flyttar efterföljande musfingerhändelser markeringen till rutan */ openAsk(); };
+    const release = e => { if (!armedAsk) return; armedAsk = false; e?.cancelable && e.preventDefault(); /* utan detta flyttar efterföljande musfingerhändelser markeringen till rutan */ const field = modal.open && document.querySelector('#modal input[name=q]'); if (field) { field.focus(); return; } openAsk(); };
     document.addEventListener('touchend', release, { capture: true, passive: false });
     document.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') release(e); }, true);
     for (const type of ['touchcancel', 'pointercancel']) document.addEventListener(type, () => { armedAsk = false; }, true);
