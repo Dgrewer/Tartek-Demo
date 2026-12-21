@@ -858,3 +858,18 @@ button.listen-pulse { border: 0; padding: 0; cursor: pointer; }
 .chat-log .chat-message { font-size: 1.125rem; line-height: 1.5; background: #fff; border: 1px solid var(--line); color: var(--ink); }
 .chat-log .chat-message.user { background: var(--blue); border-color: var(--blue); color: #fff; }
 .chat-log .chat-actions .btn { background: var(--paper); }
+/* Assistentens svar med lista: sammanfattning i fetstil, en rad per sak, detaljen mindre och grå. */
+.chat-log .chat-message.has-list { white-space: normal; max-width: 100%; width: 100%; }
+.chat-lead { font-weight: 700; margin: 0; }
+.chat-note { margin: 4px 0 0; color: var(--muted); }
+.chat-items { list-style: none; margin: 10px -15px 0; padding: 0; }
+.chat-items li { border-top: 1px solid var(--line); }
+.chat-item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 10px 15px; font: inherit; color: inherit; border-radius: 0; }
+button.chat-item { cursor: pointer; min-height: 44px; }
+button.chat-item:hover { background: #f5f8f7; }
+.ci-key { font-weight: 700; margin-right: .35em; }
+.ci-main { overflow-wrap: anywhere; }
+.ci-sub { display: block; font-size: 1rem; line-height: 1.4; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.chat-items.col .chat-item { display: grid; grid-template-columns: var(--kw, 6ch) 1fr; column-gap: 8px; }
+.chat-items.col .ci-key { margin: 0; font-variant-numeric: tabular-nums; }
+.chat-more { margin-top: 8px; }

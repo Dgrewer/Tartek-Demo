@@ -99,43 +99,54 @@
     }
 
     const carLine = j => `${j.car} ${j.reg}`;
+    /* Answers with a list come as a short lead and one row per thing: a bold key (registration number, time or name), what it is about, and a smaller detail line.
+       text holds the same answer as plain lines, for speech and for anything that only reads text. */
+    const shortDay = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
+    const tidy = s => String(s || '').replace(/\d{4}-\d{2}-\d{2}/g, shortDay);
+    const span = (a, b) => { const c = m => m % 60 ? clock(m) : String(Math.floor(m / 60)).padStart(2, '0'); return `${c(a)}–${c(b)}`; };
+    const item = (key, main, sub, jobId, col) => ({ key: key || '', main: tidy(main), sub: tidy(sub), jobId: jobId || '', col: !!col });
+    const say = st => st.reason && fold(st.reason).startsWith(fold(st.label)) ? st.reason : st.label + (st.reason ? ' – ' + st.reason : '');
+    const plain = i => '• ' + [i.key, i.main, i.sub].filter(Boolean).join(' · ');
+    const listAnswer = (lead, items, empty, extra = {}) => items.length ? { lead, items, text: [lead, ...items.map(plain)].join('\n'), ...extra } : { text: empty, ...extra };
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const taskLine = (w, j, t) => { const s = D.displayStatus(w, j, t); return `${t.name}: ${t.assignee ? name(w, t.assignee) : 'ingen ansvarig'}, ${dayText(t.date)} ${t.time} · ${s.label}${s.reason ? ' – ' + s.reason : ''}`; };
     const openJob = j => ({ label: `Öppna ${j.reg}`, act: 'open-job', id: j.id });
     const listOr = (rows, empty) => rows.length ? rows.join('\n') : empty;
 
     function jobAnswer(w, j) {
         const s = D.displayStatus(w, j), open = j.tasks.filter(t => !D.finished(t)), done = j.tasks.length - open.length;
-        const lines = [`${carLine(j)}, ${j.customer}. ${s.label}${s.reason ? ': ' + s.reason : '.'}`];
-        if (!D.closed(j)) lines.push(`Lämnas ut ${dayText(j.due)}. ${done} av ${j.tasks.length} moment klara.`);
-        else lines.push(j.stage === 'delivered' ? 'Bilen är utlämnad och ska faktureras.' : 'Jobbet är avslutat.');
-        for (const t of open) lines.push('• ' + taskLine(w, j, t));
-        return { text: lines.join('\n'), buttons: [openJob(j)] };
+        const lead = `${carLine(j)}, ${j.customer}. ${say(s).replace(/[.]?$/, '.')}`;
+        const note = !D.closed(j) ? `Lämnas ut ${dayText(j.due)}. ${done} av ${j.tasks.length} moment klara.` : j.stage === 'delivered' ? 'Bilen är utlämnad och ska faktureras.' : 'Jobbet är avslutat.';
+        const items = open.map(t => { const st = D.displayStatus(w, j, t); return item(t.name, `${t.assignee ? name(w, t.assignee) : 'Ingen ansvarig'}, ${dayText(t.date)} ${t.time}`, say(st), j.id); });
+        return { lead, note, items, text: [lead, note, ...items.map(plain)].join('\n'), buttons: [openJob(j)] };
     }
 
     /* What one person has on a day, with how much time is left of a normal day. */
     function personDay(w, m, date) {
         const row = D.planDay(w, date).rows.find(r => r.member.id === m.id), blocks = row?.blocks || [];
         const used = blocks.reduce((s, b) => s + (b.end - b.start), 0);
-        const lines = blocks.map(b => `• ${clock(b.start)}–${clock(b.end)} ${b.task.name}, ${carLine(b.job)} · ${b.status.label}`);
+        const items = blocks.map(b => item(span(b.start, b.end), `${b.task.name}, ${b.job.reg}`, `${b.job.car} · ${b.status.label}`, b.job.id, true));
         const head = blocks.length ? `${m.name} ${dayText(date)}: ${blocks.length} moment, ${hours(used)} planerat.` : `${m.name} har inget planerat ${dayText(date)}.`;
-        return { text: [head, ...lines].join('\n'), used, buttons: blocks.length ? [...new Map(blocks.map(b => [b.job.id, openJob(b.job)])).values()].slice(0, 3) : [] };
+        return { ...listAnswer(head, items, head), used };
     }
 
     function freeOn(w, date, people) {
         const rows = (people.length ? people : w.members).map(m => ({ m, used: personDay(w, m, date).used })).sort((a, b) => a.used - b.used);
-        const lines = rows.map(({ m, used }) => `• ${m.name}: ${used ? hours(used) + ' planerat' : 'inget planerat'}${used < DAY_MINUTES ? `, ungefär ${hours(DAY_MINUTES - used)} ledigt` : ', fullt'}`);
-        return { text: [`Så ser ${dayText(date)} ut (räknat på en arbetsdag om 8 timmar):`, ...lines].join('\n') };
+        const items = rows.map(({ m, used }) => item(m.name, used < DAY_MINUTES ? `ungefär ${hours(DAY_MINUTES - used)} ledigt` : 'fullt', used ? hours(used) + ' planerat' : 'inget planerat', '', true));
+        const free = rows.filter(x => x.used < DAY_MINUTES);
+        return listAnswer(`${free.length ? `${free[0].m.name} har mest tid ${dayText(date)}.` : `Alla är fullbokade ${dayText(date)}.`} Räknat på en arbetsdag om 8 timmar:`, items, '');
     }
 
     function dayPlan(w, date) {
         const plan = D.planDay(w, date), rows = plan.rows.filter(r => r.blocks.length);
         if (!rows.length) return { text: `Inget är planerat ${dayText(date)}.`, buttons: [{ label: 'Öppna planeringen', act: 'assistant-plan', extra: date }] };
-        const lines = rows.map(r => `• ${r.member.name}: ${r.blocks.map(b => `${clock(b.start)} ${b.task.name} (${b.job.reg})`).join(', ')}`);
-        return { text: [`Planerat ${dayText(date)}:`, ...lines].join('\n'), buttons: [{ label: 'Öppna planeringen', act: 'assistant-plan', extra: date }], planDate: date };
+        const items = rows.flatMap(r => r.blocks.map(b => ({ b, r }))).sort((x, y) => x.b.start - y.b.start).map(({ b, r }) => item(span(b.start, b.end), `${b.task.name}, ${b.job.reg}`, r.member.name, b.job.id, true));
+        return listAnswer(`${upper(dayText(date))}: ${count(items.length, 'moment', 'moment')} för ${count(rows.length, 'person', 'personer')}.`, items, '', { buttons: [{ label: 'Öppna planeringen', act: 'assistant-plan', extra: date }], planDate: date });
     }
 
-    const actionLine = (w, a) => `• ${a.jobId ? (w.jobs.find(j => j.id === a.jobId)?.reg || '') + ' · ' : ''}${a.text}${a.detail ? ' · ' + a.detail : ''}${a.who ? ' · ' + a.who : ''}`;
-    const actionButtons = (w, list) => [...new Map(list.filter(a => a.jobId).map(a => [a.jobId, openJob(w.jobs.find(j => j.id === a.jobId))])).values()].slice(0, 3);
+    const actionRow = (w, a) => item(a.jobId ? w.jobs.find(j => j.id === a.jobId)?.reg || '' : '', a.text, [a.detail, a.who].filter(Boolean).join(' · '), a.jobId);
+    const actionList = (w, list, lead, empty) => listAnswer(lead(list), list.map(a => actionRow(w, a)), empty);
+    const firstKey = (w, list) => { const a = list[0]; const reg = a?.jobId && w.jobs.find(j => j.id === a.jobId)?.reg; return reg || a?.text || ''; };
 
     const HELP = 'Du kan fråga mig med egna ord, till exempel:\n• Vad ska jag ta tag i först?\n• Hur går det med Volvon? eller ABC 123\n• Vad gör Samir imorgon?\n• Vem är ledig på fredag?\n• Vad är planerat den 18 december?\n• Vilka bilar lämnas ut idag?\n• Vad väntar på delar eller försäkring?\n• Har alla bekräftat sina order?\n• Påminn mig att ringa Johan imorgon\nJag kan också öppna Nytt jobb, Lägg till moment och jobbkortet åt dig. Ändringar sparas först när du bekräftar dem.';
     const EXAMPLES = ['Vad kräver min uppmärksamhet?', 'Har alla bekräftat sina order?', 'Vem är ledig imorgon?', 'Vilka bilar lämnas ut idag?', 'Vad väntar på delar?', 'Vilka jobb ska faktureras?', 'Vad kan du hjälpa till med?'];
@@ -187,7 +198,8 @@
         if (people.length) {
             if (when?.week) {
                 const days = []; for (let d = when.date; d <= when.to; d = addDays(d, 1)) days.push(d);
-                return { text: days.map(d => personDay(w, people[0], d).text).join('\n') };
+                const items = days.flatMap(d => (D.planDay(w, d).rows.find(r => r.member.id === people[0].id)?.blocks || []).map(b => item(`${shortDay(d).split(' ')[0]} ${span(b.start, b.end)}`, `${b.task.name}, ${b.job.reg}`, `${b.job.car} · ${b.status.label}`, b.job.id, true)));
+                return listAnswer(`${people[0].name} ${when.date === today ? 'i veckan' : 'nästa vecka'}: ${count(items.length, 'moment', 'moment')}.`, items, `${people[0].name} har inget planerat ${when.date === today ? 'i veckan' : 'nästa vecka'}.`);
             }
             return personDay(w, people[0], date);
         }
@@ -199,61 +211,61 @@
         /* The workshop's lists. */
         if (has(l, 'kund') && has(l, 'skriv', 'fraga', 'meddel', 'svar', 'sms')) {
             const list = w.jobs.filter(D.unanswered);
-            return { text: listOr(list.map(j => `• ${carLine(j)} · ${D.addressee(j.customer)} väntar på svar: ”${D.preview(D.messages(j).at(-1).text, 70)}”`), 'Ingen kund väntar på svar.'), buttons: list.slice(0, 3).map(openJob) };
+            return listAnswer(`${count(list.length, 'kund väntar', 'kunder väntar')} på svar.`, list.map(j => item(j.reg, `${D.addressee(j.customer)} väntar på svar`, `”${D.preview(D.messages(j).at(-1).text, 70)}”`, j.id)), 'Ingen kund väntar på svar.');
         }
         if (has(l, 'bekraft', 'order', 'meddelande', 'svarat', 'notis', 'kvitter')) {
             const list = D.noticeActions(w);
-            return { text: listOr(list.map(a => actionLine(w, a)), 'Alla har bekräftat sina order, och inga meddelanden väntar på dig.'), buttons: actionButtons(w, list) };
+            return actionList(w, list, l => `Inte alla har bekräftat ännu. ${count(l.length, 'sak väntar', 'saker väntar')} på dig.`, 'Alla har bekräftat sina order, och inga meddelanden väntar på dig.');
         }
         if (has(l, 'faktur', 'betalt', 'skicka rakning', 'ta betalt')) {
             const list = w.jobs.filter(j => j.stage === 'delivered');
-            return { text: listOr(list.map(j => `• ${carLine(j)} · lämnades ut ${dayText(j.delivered || j.due)}.`), 'Inga jobb väntar på faktura.'), buttons: list.slice(0, 3).map(openJob) };
+            return listAnswer(`${count(list.length, 'jobb ska', 'jobb ska')} faktureras.`, list.map(j => item(j.reg, j.car, `Lämnades ut ${shortDay(j.delivered || j.due)} · ${j.customer}`, j.id)), 'Inga jobb väntar på faktura.');
         }
         if (has(l, 'lamnas', 'utlamn', 'leverans', 'leverer', 'hamta', 'hamtas', 'klar for', 'blir klar', 'ska ut')) {
             const from = date, to = when?.to || date, list = w.jobs.filter(j => !D.closed(j) && j.due >= from && j.due <= to).sort((a, b) => a.due.localeCompare(b.due));
             const span = when?.week ? 'den här perioden' : dayText(date);
-            return { text: listOr(list.map(j => `• ${carLine(j)}${when?.week ? ' · ' + dayText(j.due) : ''} · ${D.displayStatus(w, j).label}`), `Inga bilar ska lämnas ut ${span}.`), buttons: list.slice(0, 3).map(openJob) };
+            return listAnswer(`${upper(count(list.length, 'bil lämnas', 'bilar lämnas'))} ut ${span}.`, list.map(j => { const st = D.displayStatus(w, j); return item(j.reg, j.car, [when?.week ? shortDay(j.due) : '', st.label, st.reason].filter(Boolean).join(' · '), j.id); }), `Inga bilar ska lämnas ut ${span}.`);
         }
         if (has(l, 'forsakring', 'besked', 'skadearende', 'handlaggare')) {
             if (!w.modules.includes('insurance')) return { text: 'Försäkringshantering är inte påslagen på den här arbetsplatsen.' };
             const list = D.actions(w).filter(a => a.type === 'insurance');
-            return { text: listOr(list.map(a => actionLine(w, a)), 'Inget väntar på försäkringen just nu.'), buttons: actionButtons(w, list) };
+            return actionList(w, list, l => `${count(l.length, 'bil väntar', 'bilar väntar')} på försäkringen.`, 'Inget väntar på försäkringen just nu.');
         }
         if (has(l, 'forsen', 'sen ', 'sent', 'efter i', 'missat', 'forfall', 'borde vara klar')) {
             const list = D.actions(w).filter(a => a.date < today);
-            return { text: listOr(list.map(a => actionLine(w, a)), 'Inget är försenat.'), buttons: actionButtons(w, list) };
+            return actionList(w, list, l => `${upper(count(l.length, 'sak är', 'saker är'))} försenade. Först är ${firstKey(w, l)}.`.replace('1 sak är försenade', '1 sak är försenad'), 'Inget är försenat.');
         }
         if (has(l, 'reservdel', 'delar', 'del ', 'bestall', 'leverantor', 'kommit')) {
             const list = D.actions(w).filter(a => a.type === 'part');
-            return { text: listOr(list.map(a => actionLine(w, a)), 'Inget väntar på delar.'), buttons: actionButtons(w, list) };
+            return actionList(w, list, l => `${upper(count(l.length, 'bil väntar', 'bilar väntar'))} på delar.`, 'Inget väntar på delar.');
         }
         if (has(l, 'stopp', 'paus', 'problem', 'hinder', 'fast', 'strul', 'skada')) {
             const list = D.actions(w).filter(a => a.type === 'problem' || a.type === 'approval');
-            return { text: listOr(list.map(a => actionLine(w, a)), 'Inget är stoppat just nu.'), buttons: actionButtons(w, list) };
+            return actionList(w, list, l => `${upper(count(l.length, 'bil har', 'bilar har'))} ett hinder.`, 'Inget är stoppat just nu.');
         }
         if (has(l, 'vantar', 'vanta')) {
             const list = w.jobs.filter(j => !D.closed(j) && D.displayStatus(w, j).code === 'waiting');
-            return { text: listOr(list.map(j => `• ${carLine(j)} · ${D.displayStatus(w, j).reason}`), 'Inget jobb väntar just nu.'), buttons: list.slice(0, 3).map(openJob) };
+            return listAnswer(`${upper(count(list.length, 'jobb väntar', 'jobb väntar'))}.`, list.map(j => item(j.reg, j.car, D.displayStatus(w, j).reason, j.id)), 'Inget jobb väntar just nu.');
         }
         if (has(l, 'kan startas', 'kan borja', 'redo', 'klart att borja', 'kan sattas igang')) {
             const list = w.jobs.filter(j => !D.closed(j)).flatMap(j => j.tasks.filter(t => !D.finished(t) && D.displayStatus(w, j, t).code === 'ready').map(t => ({ j, t })));
-            return { text: listOr(list.map(({ j, t }) => `• ${carLine(j)} · ${t.name} · ${t.assignee ? name(w, t.assignee) : 'ingen ansvarig'}`), 'Inget moment kan startas just nu.'), buttons: [...new Map(list.map(x => [x.j.id, openJob(x.j)])).values()].slice(0, 3) };
+            return listAnswer(`${upper(count(list.length, 'moment kan', 'moment kan'))} startas.`, list.map(({ j, t }) => item(j.reg, t.name, `${j.car} · ${t.assignee ? name(w, t.assignee) : 'ingen ansvarig'}`, j.id)), 'Inget moment kan startas just nu.');
         }
         if (has(l, 'pagar', 'jobbar', 'gor just nu', 'i verkstaden', 'vem gor', 'vad gor alla', 'hander nu')) {
             const list = D.workshopNow(w);
-            return { text: listOr(list.map(x => `• ${x.member.name}: ${x.task ? x.task.name + ', ' + carLine(x.job) + ' · ' + x.status.label : 'inget planerat'}`), 'Ingen har något planerat just nu.') };
+            return listAnswer('Så här ser det ut i verkstaden just nu.', list.map(x => item(x.member.name, x.task ? `${x.task.name}, ${x.job.reg}` : 'Inget planerat', x.task ? `${x.job.car} · ${x.status.label}` : '', x.job?.id, true)), 'Ingen har något planerat just nu.');
         }
         if (has(l, 'utkast', 'inte klar arbetsorder', 'arbetsorder', 'ofardig')) {
             const list = w.jobs.filter(j => j.stage === 'draft');
-            return { text: listOr(list.map(j => `• ${carLine(j)} · jobbet är inte färdigt`), 'Inga utkast.'), buttons: list.slice(0, 3).map(openJob) };
+            return listAnswer(`${upper(count(list.length, 'jobb är', 'jobb är'))} inte färdiga.`.replace('1 jobb är inte färdiga', '1 jobb är inte färdigt'), list.map(j => item(j.reg, j.car, 'Jobbet är inte färdigt', j.id)), 'Inga utkast.');
         }
         if (has(l, 'hur manga', 'antal', 'statistik', 'siffror', 'sammanfatt', 'oversikt', 'hur ser det ut', 'hur gar det')) {
             const m = D.metrics(w);
             return { text: `${m.active} aktiva jobb. ${m.today} ${m.today === 1 ? 'bil lämnas' : 'bilar lämnas'} ut idag. ${m.urgent} saker kräver dig${w.modules.includes('insurance') ? `, ${m.insurance} väntar på försäkringen` : ''} och ${m.invoice} ${m.invoice === 1 ? 'jobb ska' : 'jobb ska'} faktureras.` };
         }
         if (has(l, 'uppmarksam', 'nasta', 'laget', 'idag', 'prioriter', 'viktig', 'forst', 'borja med', 'fokus', 'gora', 'ta tag')) {
-            const list = D.actions(w).slice(0, 5);
-            return { text: listOr(list.map(a => actionLine(w, a)), 'Inget kräver dig just nu.'), buttons: actionButtons(w, list) };
+            const list = D.actions(w);
+            return actionList(w, list, l => `${upper(count(l.length, 'sak kräver', 'saker kräver'))} dig. Viktigast är ${firstKey(w, l)}.`, 'Inget kräver dig just nu.');
         }
         return { text: `Det förstod jag inte riktigt. ${HELP}`, unknown: true };
     }

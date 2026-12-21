@@ -252,13 +252,15 @@
     }
     else
         throw Error('Ogiltig orderstatus.'); note(w, j, a, to === 'delivered' ? 'Levererad' : to === 'invoiced' ? 'Fakturerad: ' + data.ref : 'Avslutad utan full reparation: ' + data.reason); }
+    /* "lör 19 dec": a date as people say it. */
+    const shortDay = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
     function next(w, j) {
         const own = member(w, j.ownerId)?.name || owner(w).name;
         const result = (type, text, detail, priority, date = j.followup || j.due || day(), who = own, tid = '') => ({ jobId: j.id, type, text, detail, priority, date, who, tid });
         if (j.stage === 'invoiced' || j.stage === 'closed')
             return null;
         if (j.stage === 'delivered')
-            return result('invoice', 'Följ upp faktura', 'Levererad ' + j.delivered + ' · inte fakturerad', 85, j.delivered || day());
+            return result('invoice', 'Följ upp faktura', (j.delivered ? 'Lämnades ut ' + shortDay(j.delivered) : 'Utlämnad') + ' · inte fakturerad', 85, j.delivered || day());
         if (j.supplements.some(s => s.status === 'new'))
             return result('supplement', 'Bedöm tilläggsskada', j.supplements.find(s => s.status === 'new').text, 100, day());
         if (j.stage === 'draft')
