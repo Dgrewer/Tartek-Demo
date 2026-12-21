@@ -1975,5 +1975,29 @@
     catch {
         S.useMemory('Webbläsaren tillåter inte lokal lagring. Du kan prova demon, men ändringar sparas inte mellan besök.');
     }
+    /* Automatic update. The demo site marks each file with ?v=<version>. When the app opens or comes back to the screen it asks
+       for the page again, bypassing the cache, and reloads itself if a file has a new version. It never reloads while a window
+       is open or the assistant is listening, so nothing typed is lost; it tries again next time. Without ?v= (local copy,
+       standalone demo) nothing happens. */
+    const versions = html => [...html.matchAll(/(?:src|href)="([^"]*\?v=[^"]*)"/g)].map(m => m[1]).sort().join(' ');
+    const mine = [...document.querySelectorAll('script[src], link[rel=stylesheet]')].map(e => e.getAttribute('src') || e.getAttribute('href')).filter(x => x.includes('?v=')).sort().join(' ');
+    let lastCheck = 0;
+    async function checkUpdate() {
+        if (!mine || !navigator.onLine || Date.now() - lastCheck < 10000) return;
+        lastCheck = Date.now();
+        try {
+            const res = await fetch(location.pathname, { cache: 'reload' });
+            if (!res.ok) return;
+            const fresh = versions(await res.text());
+            if (!fresh || fresh === mine) return;
+            if (modal.open || recog || document.activeElement?.matches?.('input, textarea, select')) { lastCheck = 0; return; }
+            if (sessionStorage.getItem('tartek-uppdaterad') === fresh) return; /* already reloaded for this version once: no loop */
+            sessionStorage.setItem('tartek-uppdaterad', fresh);
+            location.reload();
+        } catch { /* offline or blocked: try again next time */ }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+    setInterval(checkUpdate, 30 * 60000);
+    setTimeout(checkUpdate, 3000);
     render();
 })();
