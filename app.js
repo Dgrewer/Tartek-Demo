@@ -662,6 +662,12 @@
     /* iPhone visar bara tangentbordet när fältet markeras direkt i en fingerhändelse. Testet på iPhone visade att det fungerar när fältet markeras i touchend, men inte i tidtagare, pointerup eller click. Därför öppnas frågerutan först när fingret släpps. */
     let armedAsk = false;
     const needsKeyboard = () => !SR || ((navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)));
+    /* Keeps --vv-top/--vv-h in step with the visible area, which shrinks and shifts on iPhone when the keyboard opens. */
+    if (globalThis.visualViewport) {
+        const vv = visualViewport, root = document.documentElement;
+        const sync = () => { root.style.setProperty('--vv-top', vv.offsetTop + 'px'); root.style.setProperty('--vv-h', vv.height + 'px'); };
+        vv.addEventListener('resize', sync); vv.addEventListener('scroll', sync); sync();
+    }
     function openAsk(focus = true) {
         const home = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
         const tip = SR && home ? (focus ? '' : 'Släpp, så kommer tangentbordet. ') + 'Tryck på mikrofonen på tangentbordet och tala, så skriver telefonen det du säger. Tryck sedan på Fråga.' : 'Den här webbläsaren kan inte tolka tal. Tryck på mikrofonen på tangentbordet och tala, eller skriv frågan.';
@@ -717,7 +723,7 @@
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement; if (Date.now() < noSelectUntil || el?.closest?.(HOLD)) e.preventDefault(); }, true);
     /* Fingret släpps: öppna frågerutan och markera fältet i samma fingerhändelse. */
-    const release = e => { if (!armedAsk) return; armedAsk = false; e?.cancelable && e.preventDefault(); /* utan detta flyttar efterföljande musfingerhändelser markeringen till rutan */ const field = modal.open && document.querySelector('#modal input[name=q]'); if (field) { field.focus(); return; } openAsk(); };
+    const release = e => { if (!armedAsk) return; armedAsk = false; e?.cancelable && e.preventDefault(); /* utan detta flyttar efterföljande musfingerhändelser markeringen till rutan */ const field = modal.open && document.querySelector('#modal input[name=q]'); if (field) { field.focus(); const tip = document.querySelector('#modal p.muted'); if (tip) tip.textContent = tip.textContent.replace('Släpp, så kommer tangentbordet. ', ''); return; } openAsk(); };
     document.addEventListener('touchend', release, { capture: true, passive: false });
     document.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') release(e); }, true);
     for (const type of ['touchcancel', 'pointercancel']) document.addEventListener(type, () => { armedAsk = false; }, true);
