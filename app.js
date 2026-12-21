@@ -678,17 +678,17 @@
     /* One recognition object for the whole visit. On iPhone a new object for the second question starts without any error and then hears nothing,
        so the same object is started again for each question. A new run waits until the last one has ended. micTrail keeps the last events,
        so that a failure can show what happened. */
-    let sharedSR = null, micId = 0, micTrail = [], micHandlers = null, micEvents = false;
+    let sharedSR = null, micId = 0, micTrail = [], micHandlers = null, micEvents = false, micFinishing = false;
     const trail = () => micTrail.join(' › ');
     function micInstance() {
         if (sharedSR) return sharedSR;
         const r = new SR(); sharedSR = r; micEvents = 'onaudiostart' in r;
         r.lang = 'sv-SE'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
-        const note = n => { micTrail.push(n); if (micTrail.length > 10) micTrail.shift(); };
+        const note = n => { micTrail.push(n); if (micTrail.length > 10) micTrail.shift(); const d = document.querySelector('#modal .listen-debug'); if (d && micHandlers) d.textContent = 'Teknisk info: ' + trail(); };
         for (const ev of ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch']) r['on' + ev] = () => note(ev);
         r.onresult = e => { note('result'); micHandlers?.onresult?.(e); };
         r.onerror = e => { note('fel:' + e.error); micHandlers?.onerror?.(e); };
-        r.onend = e => { note('end'); micHandlers?.onend?.(e); };
+        r.onend = e => { micFinishing = false; note('end'); micHandlers?.onend?.(e); };
         return r;
     }
     function micRun(h) {
@@ -697,14 +697,23 @@
         if (!go()) {
             /* The last run is still shutting down: stop it, and start again when it has ended. */
             micHandlers = null;
-            try { r.abort(); } catch { /* already stopped */ }
+            /* One that has given its answer is ending by itself: wait for it. Cut off only one that is still listening. */
+            if (!micFinishing) try { r.abort(); } catch { /* already stopped */ }
             let again = () => { again = null; if (my !== micId) return; micHandlers = h; micTrail = []; if (!go()) { recog = null; h.onerror?.({ error: 'start-failed' }); } };
-            r.addEventListener?.('end', () => again?.(), { once: true }); setTimeout(() => again?.(), 800);
+            r.addEventListener?.('end', () => again?.(), { once: true }); setTimeout(() => { if (!again) return; try { r.abort(); } catch { /* already stopped */ } setTimeout(() => again?.(), 300); }, micFinishing ? 2500 : 800);
         }
         /* The microphone never opened: give up after a few seconds, so the window does not say Jag lyssnar for ever. */
         if (micEvents) setTimeout(() => { if (my === micId && !micTrail.includes('audiostart') && !micTrail.includes('result')) h.onstuck?.(); }, 4500);
+        /* The microphone is on but nothing comes back: stop after 8 seconds and say so, with what the phone reported. */
+        setTimeout(() => { if (my === micId && !micTrail.includes('result')) h.ondeaf?.(); }, 8000);
     }
-    function micStop() { micId++; micHandlers = null; recog = null; try { sharedSR?.abort(); } catch { /* already stopped */ } }
+    /* After an answer: let the recognition end by itself instead of cutting it off. Cutting it off right after an answer may leave iPhone giving sound but no text the next time. */
+    function micDone() {
+        micId++; micHandlers = null; recog = null; micFinishing = true;
+        const r = sharedSR; setTimeout(() => { if (micFinishing && sharedSR === r) try { r.stop(); } catch { /* already stopped */ } }, 1500);
+    }
+    /* Cut off a recognition that is still going. One that has already given its answer is left to end by itself. */
+    function micStop() { const live = recog; micId++; micHandlers = null; recog = null; if (live) try { sharedSR?.abort(); } catch { /* already stopped */ } }
     const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
     /* Answers are read aloud only if the lead has switched it on (per phone, off from the start). Reading aloud also takes over the audio of the phone, which can leave the microphone deaf afterwards. */
     const SPEAK_KEY = 'tartek-las-upp';
@@ -741,7 +750,7 @@
         const give = () => { button.remove(); document.querySelector('#modal .dialog-foot .foot-gap')?.remove(); };
         micRun({
             onresult: e => { got = [...e.results].map(x => x[0].transcript).join(' '); if (field) field.value = got;
-                if ([...e.results].every(x => x.isFinal) && got.trim()) { micStop(); setTalkTrial('ok'); closeModal(); toast('Tal fungerar. Håll in loggan eller menyraden, så lyssnar appen direkt.'); ask(got.trim(), true); } },
+                if ([...e.results].every(x => x.isFinal) && got.trim()) { micDone(); setTalkTrial('ok'); closeModal(); toast('Tal fungerar. Håll in loggan eller menyraden, så lyssnar appen direkt.'); ask(got.trim(), true); } },
             onerror: e => { recog = null;
                 if (e.error === 'no-speech' || e.error === 'aborted') { button.disabled = false; if (tip) tip.textContent = 'Jag hörde inget. Tryck på Prova tal och försök igen.'; return; }
                 setTalkTrial('no'); give(); if (tip) tip.textContent = 'Tal i appen fungerar inte i hemskärmsappen på den här telefonen. Tryck på mikrofonen på tangentbordet och tala i stället, och tryck sedan på Fråga.'; },
@@ -760,7 +769,8 @@
         const out = () => document.querySelector('.listen-text');
         const fail = msg => { if (out()) out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; const d = document.querySelector('.listen-debug'); if (d) d.textContent = 'Teknisk info: ' + (trail() || 'inga signaler från mikrofonen'); };
         micRun({
-            onresult: e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); micStop(); closeModal(); ask(text, true); } },
+            onresult: e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); micDone(); closeModal(); ask(text, true); } },
+            ondeaf: () => { micStop(); fail('Mikrofonen är på, men inget tal kom fram. Tryck på mikrofonen och försök igen.'); },
             onerror: e => { recog = null; if (iosHome() && /not-allowed/.test(e.error)) setTalkTrial(''); /* talet slutade fungera: tillbaka till tangentbordet nästa gång */ const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan (på iPhone: Inställningar, Safari, Mikrofon) eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg) fail(msg); },
             onend: () => { if (!recog) return; recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) fail('Jag hörde inget. Tryck på mikrofonen och försök igen.'); },
             onstuck: () => { micStop(); if (iosHome()) setTalkTrial(''); closeModal(); openAsk(true, 'Mikrofonen svarade inte.'); }
@@ -800,7 +810,7 @@
     /* Fingret släpps: öppna frågerutan och markera fältet i samma fingerhändelse. */
     /* iPhone lets the microphone start only inside a finger event. Listening that began while the finger was held may hear nothing,
        so when the finger lifts and nothing has been heard yet, listening starts again within that finger-up. */
-    const relisten = e => { if (!holdListen) return; holdListen = false; if (onIOS() && recog && !heard.trim() && modal.open && document.querySelector('#modal .listen')) { e?.cancelable && e.preventDefault(); listen(); } };
+    const relisten = e => { if (!holdListen) return; holdListen = false; if (onIOS() && recog && !heard.trim() && !micTrail.includes('audiostart') && modal.open && document.querySelector('#modal .listen')) { e?.cancelable && e.preventDefault(); listen(); } };
     document.addEventListener('touchend', relisten, { capture: true, passive: false });
     for (const type of ['touchcancel', 'pointercancel']) document.addEventListener(type, () => { holdListen = false; }, true);
     modal.addEventListener('click', e => { if (e.target.closest('[data-act=listen-again]')) { e.preventDefault(); e.stopPropagation(); listen(); } }, true);
