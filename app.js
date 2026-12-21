@@ -695,8 +695,15 @@
     for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel'])
         document.addEventListener(type, () => holdRow(false), true);
     app.addEventListener('contextmenu', e => { if (e.target.closest(HOLD)) e.preventDefault(); });
+    /* On a touch screen the menu row handles its own taps. iPhone then never starts selecting the label under the finger during a long press.
+       A short tap on a button still switches view; a long press opens the listening window instead. */
+    let rowTouch = null;
+    app.addEventListener('touchstart', e => { const row = e.target.closest('.bottom-nav'); if (!row || e.touches.length !== 1) { rowTouch = null; return; } e.preventDefault(); const t = e.touches[0]; rowTouch = { btn: e.target.closest('button'), x: t.clientX, y: t.clientY }; }, { passive: false });
+    app.addEventListener('touchmove', e => { if (rowTouch && Math.hypot(e.touches[0].clientX - rowTouch.x, e.touches[0].clientY - rowTouch.y) > 12) { rowTouch.moved = true; clearTimeout(pressTimer); } }, { passive: true });
+    app.addEventListener('touchend', e => { const r = rowTouch; rowTouch = null; if (!r) return; const held = longPressed; longPressed = false; if (held || r.moved || !r.btn) return; const t = e.changedTouches[0], under = document.elementFromPoint(t.clientX, t.clientY)?.closest('button'); if (under === r.btn) r.btn.click(); });
+    app.addEventListener('touchcancel', () => { rowTouch = null; });
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
-    document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
+    document.addEventListener('selectstart', e => { const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement; if (Date.now() < noSelectUntil || el?.closest?.(HOLD)) e.preventDefault(); }, true);
     /* Fingret släpps: öppna frågerutan och markera fältet i samma fingerhändelse. */
     const release = e => { if (!armedAsk) return; armedAsk = false; e?.cancelable && e.preventDefault(); /* utan detta flyttar efterföljande musfingerhändelser markeringen till rutan */ openAsk(); };
     document.addEventListener('touchend', release, { capture: true, passive: false });
