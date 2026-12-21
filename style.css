@@ -888,3 +888,9 @@ button.chat-item:hover { background: #f5f8f7; }
 .chat-log .chat-message { background: #214451; border-color: #214451; }
 .chat-log .chat-message.user { background: #d6e8f1; border-color: #b9d6e4; }
 .chat-log .chat-message:not(.user) .muted, .chat-log .chat-message:not(.user) .ci-sub, .chat-log .chat-message:not(.user) .chat-note { color: #d3e3ea; }
+/* Av/på för uppläsning, i höger kant av assistentens rubrikrad. */
+.assistant-badge .speak-toggle { margin-left: auto; flex-shrink: 0; }
+.listen-debug:empty { display: none; }
+.listen-debug { margin: 6px 0 0; text-align: center; overflow-wrap: anywhere; }
+.assistant-badge { flex-wrap: wrap; }
+.assistant-badge > span { flex: 1 1 12rem; min-width: 0; }
