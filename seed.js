@@ -11,7 +11,7 @@
         const colors = {
             'ABC 123': 'gray', 'DEF 456': 'black', 'GHI 789': 'silver', 'JKL 321': 'red',
             'MNO 654': 'white', 'PQR 987': 'green', 'STU 111': 'blue', 'VWX 222': 'blue',
-            'YZA 333': 'red', 'EFG 555': 'white', 'HIJ 666': 'gray', 'BCD 444': 'red',
+            'YZA 333': 'red', 'KLM 777': 'white', 'EFG 555': 'white', 'HIJ 666': 'gray', 'BCD 444': 'red',
         };
         /* A local time a number of days from today, as stored for messages. */
         const at = (days, h, m) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d.toISOString(); };
@@ -58,6 +58,17 @@
         j.delivered = D.day(-2);
         j.labor = 5700;
         j.material = 1800;
+        /* Invoiced over two weeks ago and not paid: shows "Fråga om betalningen" on Idag. */
+        j = order('mazda3', 'KLM 777', 'Mazda 3', 'Jonas Lind', 'Repa i stötfångaren. Lackerad.', -19, 'invoiced');
+        task(j, 'mz-paint', 'Lackera stötfångare', 'paint', 'a-samir', { approved: priv, status: 'done', offset: -20 });
+        j.created = D.day(-22);
+        j.originalDue = j.due;
+        j.followup = j.due;
+        j.qc = true;
+        j.delivered = D.day(-19);
+        j.labor = 2400;
+        j.material = 700;
+        j.invoice = { ref: 'Faktura 1187 (demo)', date: D.day(-18) };
         j = order('vw', 'STU 111', 'Volkswagen Golf', 'Elin Svensson', 'Godkänd reparation; dold tilläggsskada upptäckt.', 3, 'arrived', 'If');
         j.case.granted = 18200;
         j.case.followup = D.day(1);
@@ -94,6 +105,7 @@
         j.labor = 3900;
         j.material = 1100;
         j.invoice = { ref: 'Faktura 1043 (demo)', date: D.day(-235) };
+        j.paid = { date: D.day(-220), how: 'invoice' };
         j.share.sent = at(-240, 10, 5);
         j.history[0].at = at(-240, 10, 0);
         w.jobs.reverse();

@@ -102,7 +102,7 @@
     function openJob(id) { getJob(id); jobId = id; view = 'job'; render(); window.scrollTo(0, 0); }
     /* Back one step: the job card, Inställningar, the assistant and every open window get their own place in the browser history.
        The phone's back gesture, swipe back in Safari and the custom edge swipe all go back the same way: a window closes first, then the page before. */
-    const SUB_VIEWS = ['job', 'settings', 'assistant'];
+    const SUB_VIEWS = ['job', 'settings', 'assistant', 'reminders'];
     let closeFromPop = false, skipPop = 0, pushAfterBack = false;
     const navState = () => ({ tartek: true, view, jobId, depth: history.state?.depth || 0 });
     function track() {
@@ -166,7 +166,7 @@
     function workspaceSelect() { return `<select class="workspace-select" data-change="workspace" aria-label="Välj arbetsplats">${state.workspaces.map(x => `<option value="${attr(x.id)}" ${x.id === state.active ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`; }
     function roleSelect() { return `<select class="role-select" data-change="role" aria-label="Välj demoroll">${D.leads(w()).map(m => `<option value="${m.id === D.owner(w()).id ? 'admin' : attr(m.id)}" ${role === 'admin' && leadId() === m.id ? 'selected' : ''}>${esc(m.name)} · arbetsledare</option>`).join('')}${w().members.filter(m => m.role === 'employee' && !m.noApp).map(m => `<option value="${attr(m.id)}" ${role === 'employee' && employee === m.id ? 'selected' : ''}>${esc(m.name)} · medarbetare</option>`).join('')}</select>`; }
     const navItems = () => role === 'admin' ? [['overview', 'Idag', 'house'], ['jobs', 'Jobb', 'car'], ['plan', 'Planering', 'calendar'], ['more', 'Mer', 'menu']] : [['mine', 'Mina jobb', 'tool'], ['more', 'Mer', 'menu']];
-    const navActive = v => view === v || (v === 'jobs' && view === 'job' && role === 'admin') || (v === 'mine' && view === 'job') || (v === 'more' && ['assistant', 'settings'].includes(view));
+    const navActive = v => view === v || (v === 'jobs' && view === 'job' && role === 'admin') || (v === 'mine' && view === 'job') || (v === 'more' && ['assistant', 'settings', 'reminders'].includes(view));
     function nav(mobile = false) { return `<nav class="${mobile ? 'bottom-nav' : 'nav'}" aria-label="Huvudmeny">${navItems().map(([v, n, i]) => `<button type="button" data-act="nav" data-extra="${v}" class="${navActive(v) ? 'active' : ''}" ${navActive(v) ? 'aria-current="page"' : ''}>${ic(i)}<span>${n}</span></button>`).join('')}</nav>`; }
     /* For a lead the logo is the way to the assistant: tap to open it, hold to talk. A rainbow ring turns twice when the app opens and when something new has happened. */
     let spinAt = -1e9;
@@ -196,10 +196,10 @@
         document.title = TITLE;
         checkNews();
         const currentName = role === 'admin' ? name(leadId()) : name(employee);
-        const title = ({ overview: 'Idag', jobs: 'Jobb', job: 'Jobb', plan: 'Planering', mine: 'Mina jobb', more: 'Mer', assistant: 'Assistent', settings: 'Inställningar' })[view];
+        const title = ({ overview: 'Idag', jobs: 'Jobb', job: 'Jobb', plan: 'Planering', mine: 'Mina jobb', more: 'Mer', assistant: 'Assistent', settings: 'Inställningar', reminders: 'Påminnelser' })[view];
         if (role === 'employee' && !['mine', 'job', 'more'].includes(view))
             view = 'mine';
-        const main = ({ overview: todayView, jobs: jobsView, job: jobView, plan: planView, mine: () => employeeView(employee), more: moreView, assistant: assistantView, settings: settingsView })[view]();
+        const main = ({ overview: todayView, jobs: jobsView, job: jobView, plan: planView, mine: () => employeeView(employee), more: moreView, assistant: assistantView, settings: settingsView, reminders: remindersView })[view]();
         const splitPerson = w().members.find(m => m.role === 'employee' && !m.noApp && m.id === previewEmployee)?.id || w().members.find(m => m.role === 'employee' && !m.noApp)?.id;
         app.innerHTML = `<div class="shell view-${view}"><aside class="sidebar"><div class="brand">${brand()}</div>${nav()}<div class="side-bottom"><div class="side-note">${esc(w().name)}<br>${esc(currentName)}</div></div></aside><main class="main"><div class="mobile-top"><div class="mobile-line"><div class="mobile-brand">${brand()}</div><div class="mobile-actions">${role === 'admin' && ['overview', 'jobs'].includes(view) ? btn('Nytt jobb', 'new-job', { class: 'primary', icon: 'plus' }) : role === 'admin' && view === 'plan' ? btn('Planera moment', 'plan-pick', { class: 'primary', icon: 'plus' }) : `<span class="mobile-person">${esc(currentName)}</span>`}${bell()}</div></div></div><div class="top-bell">${bell()}</div><div class="content">${S.issue ? `<div class="notice" role="status">${ic('warning', 'sm')} ${esc(S.issue)}</div>` : ''}${split && role === 'admin' && splitPerson && !['settings', 'more'].includes(view) ? `<div class="split-shell"><div>${main}</div><aside class="employee-preview"><div class="preview-heading"><span class="eyebrow">Mobilvy · samma data</span>${ic('layout')}</div><select class="preview-person" data-change="preview" aria-label="Medarbetare i delad vy">${w().members.filter(m => m.role === 'employee' && !m.noApp).map(m => `<option value="${attr(m.id)}" ${m.id === splitPerson ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>${employeeView(splitPerson, true)}</aside></div>` : main}</div></main>${nav(true)}</div>`;
         hydratePhotos();
@@ -251,6 +251,8 @@
                 orderDialog(n);
             return;
         }
+        if (alarmCheck())
+            return;
         const n = D.pendingReplies(w()).find(x => x.to === actor().id && !popped.has(x.id));
         if (n) {
             popped.add(n.id);
@@ -294,8 +296,8 @@
         const d = D.deliveryDay(j), late = D.deliveryLate(j);
         return `<span class="date-pill${late ? ' late' : ''}" title="${attr((['delivered', 'invoiced'].includes(j.stage) ? 'Utlämnad ' : 'Lämnas ut ') + shortDate(d))}">${esc(D.dayText(d))}</span>`;
     }
-    const doLabel = { message: 'Svara', answer: 'Registrera svar', stopped: 'Registrera svar', part: 'Delen har kommit', supplement: 'Bedöm skadan', invoice: 'Markera fakturerad', price: 'Se över priset', qc: 'Gör kontrollen', deliver: 'Lämna ut', draft: 'Lägg till moment', problem: 'Problemet är löst', reminder: 'Hantera påminnelse' };
-    const doIcon = { message: 'chat', part: 'check', deliver: 'key', qc: 'check', invoice: 'check', problem: 'check' };
+    const doLabel = { message: 'Svara', answer: 'Registrera svar', stopped: 'Registrera svar', part: 'Delen har kommit', supplement: 'Bedöm skadan', invoice: 'Markera fakturerad', payment: 'Markera betald', price: 'Se över priset', qc: 'Gör kontrollen', deliver: 'Lämna ut', draft: 'Lägg till moment', problem: 'Problemet är löst', reminder: 'Hantera påminnelse' };
+    const doIcon = { message: 'chat', part: 'check', deliver: 'key', qc: 'check', invoice: 'check', payment: 'check', problem: 'check' };
     function doButton(x, cls) { return x.type === 'reminder' ? btn(doLabel.reminder, 'reminder-action', { id: x.reminderId, class: cls }) : btn(doLabel[x.type] || 'Öppna jobbet', 'next-action', { id: x.jobId, tid: x.tid, extra: x.type, class: cls, icon: doIcon[x.type] }); }
     function startHere(row) {
         if (!row)
@@ -346,14 +348,14 @@
     function dueDialog(j) { showModal('Ändra utlämningsdag', `<p class="small muted" style="margin-bottom:12px">${esc(j.car)} · ${esc(j.reg)}. Den ursprungligt utlovade dagen sparas i historiken.</p>${fields([field('Ny utlämningsdag', input('due', j.due, 'date', `required min="${D.day()}"`)), field('Varför flyttas den?', textArea('reason', '', 'required maxlength="300"'), true)])}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x), 'Jobbet är avslutat.'); const due = formValue(fd, 'due'), reason = formValue(fd, 'reason'); D.ensure(due && due >= D.day() && reason, 'Ange en dag från och med idag och en orsak.'); const old = x.due; x.due = due; D.note(cw, x, a, `Utlämning flyttad ${old} → ${due}. ${reason}`); D.jobChanged(cw, a, x, `Lämnas ut ${D.relDay(due)} i stället för ${D.relDay(old)}. ${reason}`); }, 'Utlämningsdagen är ändrad. Övriga hinder gäller fortfarande.')); }
     let beforeMore = null;
     function moreView() {
-        const links = role === 'admin' ? [['nav', 'assistant', 'Assistent', 'spark', 'Fråga om läget eller skapa en påminnelse.'], ['new-reminder', '', 'Ny påminnelse', 'bell', 'Lägg till något du vill följa upp.'], ['nav', 'settings', 'Inställningar', 'settings', 'Företag, områden, medarbetare och säkerhetskopia.']] : [];
+        const links = role === 'admin' ? [['nav', 'assistant', 'Assistent', 'spark', 'Fråga om läget eller skapa en påminnelse.'], ['nav', 'reminders', 'Påminnelser', 'bell', 'Sådant du vill bli påmind om, med eller utan klockslag.'], ['nav', 'settings', 'Inställningar', 'settings', 'Företag, områden, medarbetare och säkerhetskopia.']] : [];
         const splitButton = role === 'admin' && w().members.some(m => m.role === 'employee' && !m.noApp) ? `<div class="full split-toggle">${btn(split ? 'Stäng delad vy' : 'Visa delad vy', 'split', { icon: 'layout' })}</div>` : '';
         return `<div class="page-head"><div><h1>Mer</h1></div></div>${links.length ? `<div class="panel today-list more-links">${links.map(([act, v, n, i, help]) => `<button type="button" class="side-row" data-act="${act}" data-extra="${v}">${ic(i)}<span class="line-main"><strong class="todo">${n}</strong><span class="why">${help}</span></span>${ic('chev')}</button>`).join('')}</div>` : ''}<section class="more-demo"><h2>Demo</h2><div class="panel panel-pad form-grid"><label class="field">Arbetsplats${workspaceSelect()}</label><label class="field">Visa som${roleSelect()}</label>${splitButton}<p class="why full">Fiktiv lokal demo. Ingen inloggning och ingen synk mellan enheter.</p></div></section>`;
     }
     /* V3 Jobb (bild 1): grouped by the same status as in every other view, one row per car. */
     const JOB_GROUPS = ['stopped', 'waiting', 'ready', 'running', 'done'];
-    const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', D.deliversToday], invoice: ['Fakturera', j => j.stage === 'delivered'] };
-    const isFinal = j => ['closed', 'invoiced'].includes(j.stage);
+    const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', D.deliversToday], invoice: ['Fakturera', D.needsInvoice] };
+    const isFinal = j => ['closed', 'invoiced'].includes(j.stage) || !!j.paid;
     /* Finished jobs stay in the list for 30 days. Older ones are found by searching. */
     const finalDay = j => j.invoice?.date || j.delivered || (j.history?.[0]?.at ? D.localDay(j.history[0].at) : j.due);
     const oldFinal = j => isFinal(j) && finalDay(j) < D.day(-30);
@@ -407,15 +409,19 @@
             return `${who}. Skulle ha lämnats ut ${when(j.due)}.`;
         return `${who}. Lämnas ut ${when(j.due)}.`;
     }
-    function flowBar(j) { const step = D.flowStep(j); return `<ol class="flow" aria-label="Var bilen är i flödet">${D.FLOW.map((n, i) => `<li class="${i <= step ? 'reached' : ''}${i === step ? ' now' : ''}"${i === step ? ' aria-current="step"' : ''}><span class="flow-bar" aria-hidden="true"></span>${n}</li>`).join('')}</ol>`; }
+    function flowBar(j) { const step = D.flowStep(j); return `<ol class="flow" aria-label="Var bilen är i flödet">${D.flowNames(j).map((n, i) => `<li class="${i <= step ? 'reached' : ''}${i === step ? ' now' : ''}"${i === step ? ' aria-current="step"' : ''}><span class="flow-bar" aria-hidden="true"></span>${n}</li>`).join('')}</ol>`; }
     const menuItem = (label, act, opts = {}) => btn(label, act, { ...opts, class: 'menu-item' });
     function menu(label, items) { const list = items.filter(Boolean); return list.length ? `<details class="more-menu"><summary aria-label="${attr(label)}">${ic('dots')}</summary><div class="menu-list">${list.join('')}</div></details>` : ''; }
     function hinderBox(j) {
         const cust = D.addressee(j.customer), company = j.case?.company || 'försäkringen';
         const box = (tone, title, detail, first, second) => `<section class="hinder hinder-${tone}" aria-labelledby="hinder-title"><h2 id="hinder-title">${esc(title)}</h2><p>${esc(detail)}</p><div class="btn-row">${first}${second || ''}</div></section>`;
         const callCustomer = btn('Ring ' + cust, 'contact', { id: j.id, extra: 'customer', icon: 'phone' });
-        if (j.stage === 'delivered')
-            return box('next', 'Skicka fakturan', `Bilen lämnades ut ${dayMonth(j.delivered || D.day())}.`, btn('Markera fakturerad', 'invoice', { id: j.id, class: 'primary', icon: 'check' }));
+        if (D.needsInvoice(j))
+            return box('next', 'Skicka fakturan', `Bilen lämnades ut ${dayMonth(j.delivered || D.day())}.`, btn('Markera fakturerad', 'invoice', { id: j.id, class: 'primary', icon: 'check' }), btn('Betald på plats', 'paid', { id: j.id }));
+        if (D.unpaid(j)) {
+            const ask = D.payAskDay(j) <= D.day();
+            return box('next', ask ? 'Fråga om betalningen' : 'Väntar på betalning', `Fakturerad ${dayMonth(j.invoice?.date || D.day())}${j.invoice?.ref ? ', ' + j.invoice.ref : ''}.${ask ? ' Ingen betalning registrerad.' : ''}`, btn('Markera betald', 'paid', { id: j.id, class: 'primary', icon: 'check' }), ask ? callCustomer : '');
+        }
         const h = D.jobHinder(w(), j);
         if (!h) {
             if (D.closed(j) || j.stage === 'draft' || !j.tasks.length || !j.tasks.every(D.finished))
@@ -502,9 +508,9 @@
         }
         const p = j.price, risk = D.priceRisk(j), hasPrice = p.base || p.forecast || j.labor || j.material;
         const priceRows = [['Prisform', PRICE_FORM[p.form]], ['Pris', p.base ? money(p.base) : ''], ['Prognos', p.forecast ? money(p.forecast) : ''], ['Arbete', j.labor ? money(j.labor) : ''], ['Material', j.material ? money(j.material) : ''], ['Villkor', p.terms]].filter(([, v]) => v);
-        const invoiceText = j.stage === 'invoiced' ? 'Fakturerad, ' + (j.invoice?.ref || '') : j.stage === 'delivered' ? 'Fakturan är inte skickad' : '';
+        const invoiceText = j.paid ? (j.stage === 'invoiced' ? 'Fakturerad, ' + (j.invoice?.ref || '') + '. ' : '') + D.paidText(j) : j.stage === 'invoiced' ? 'Fakturerad, ' + (j.invoice?.ref || '') + '. Inte betald' : j.stage === 'delivered' ? 'Fakturan är inte skickad' : '';
         const priceSummary = hasPrice ? `${PRICE_FORM[p.form]} ${money(p.base || p.forecast)}${risk ? '. ' + (risk.level === 'high' ? 'Över gränsen' : 'Nära gränsen') : ''}` : 'Inget pris inlagt';
-        rows.push(infoRow(k('price'), 'Pris och faktura', invoiceText ? `${priceSummary}. ${invoiceText}` : priceSummary, `${hasPrice ? detailList(priceRows) : '<p class="why">Inget pris inlagt.</p>'}${invoiceText ? `<p class="invoice-state">${esc(invoiceText)}.</p>` : ''}${risk ? `<p class="why">${esc(risk.text)} Gräns ${money(risk.limit)}.</p>` : ''}${rowActions(open ? btn(hasPrice ? 'Ändra priset' : 'Lägg in pris', 'price', { id: j.id, icon: 'edit' }) : '', j.stage === 'delivered' ? btn('Markera fakturerad', 'invoice', { id: j.id, icon: 'check' }) : '')}`));
+        rows.push(infoRow(k('price'), 'Pris och faktura', invoiceText ? `${priceSummary}. ${invoiceText}` : priceSummary, `${hasPrice ? detailList(priceRows) : '<p class="why">Inget pris inlagt.</p>'}${invoiceText ? `<p class="invoice-state">${esc(invoiceText)}.</p>` : ''}${risk ? `<p class="why">${esc(risk.text)} Gräns ${money(risk.limit)}.</p>` : ''}${rowActions(open ? btn(hasPrice ? 'Ändra priset' : 'Lägg in pris', 'price', { id: j.id, icon: 'edit' }) : '', D.needsInvoice(j) ? btn('Markera fakturerad', 'invoice', { id: j.id, icon: 'check' }) : '', ['delivered', 'invoiced'].includes(j.stage) && !j.paid ? btn('Markera betald', 'paid', { id: j.id, icon: 'check' }) : '')}`));
         rows.push(infoRow(k('photo'), 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`));
         rows.push(infoRow(k('parts'), 'Reservdelar', j.parts.length ? j.parts.map(x => `${x.name}, ${PART_STATUS[x.status] || x.status}`).join('. ') : 'Inga', `${j.parts.length ? j.parts.map(x => `<div class="setting-row"><div><strong>${esc(x.name)}</strong><div class="why">${esc(upperFirst(PART_STATUS[x.status] || x.status))}</div></div>${open && x.status !== 'received' ? btn('Delen har kommit', 'part-received', { id: j.id, extra: x.id, icon: 'check' }) : ''}</div>`).join('') : '<p class="why">Inga reservdelar registrerade.</p>'}${open && activeTasks(j).length ? rowActions(btn('Lägg till del', 'part', { id: j.id, icon: 'plus' })) : ''}`));
         const last = j.history[0];
@@ -518,7 +524,7 @@
         if (!isAdmin && !j.tasks.some(t => t.assignee === employee))
             return '<div class="panel empty">Detta jobb är inte tilldelat dig.</div>';
         const open = !D.closed(j), done = j.tasks.filter(t => t.status === 'done').length, tasks = isAdmin ? j.tasks : j.tasks.filter(t => t.assignee === employee);
-        const jobMenu = isAdmin && open ? menu('Fler val för jobbet', [menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem(j.share?.sent ? 'Skicka statuslänken igen' : 'Skicka statuslänk', 'cust-link', { id: j.id, icon: 'chat' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })]) : '';
+        const jobMenu = isAdmin && open ? menu('Fler val för jobbet', [menuItem('Påminn mig', 'remind-job', { id: j.id, icon: 'bell' }), menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem(j.share?.sent ? 'Skicka statuslänken igen' : 'Skicka statuslänk', 'cust-link', { id: j.id, icon: 'chat' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })]) : isAdmin ? menu('Fler val för jobbet', [menuItem('Påminn mig', 'remind-job', { id: j.id, icon: 'bell' })]) : '';
         const bar = `<div class="job-bar"><div class="job-bar-start"><span class="job-brand">${brand(true)}</span><button type="button" class="back" data-act="back" data-extra="${isAdmin ? 'jobs' : 'mine'}">${ic('back')} ${isAdmin ? 'Jobb' : 'Mina jobb'}</button></div><div class="job-bar-end"><span class="job-bell">${bell()}</span>${jobMenu}</div></div>`;
         const head = `<header class="job-hero">${vehicle(j, 'heading')}<p class="job-due">${esc(dueLine(j))}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
         const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${momentCards(j, tasks, isAdmin)}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
@@ -865,6 +871,7 @@
         modalHandler = handler;
         modalLocked = !!opts.locked;
         modal.classList.toggle('msg-dialog', !!opts.message);
+        modal.classList.toggle('alarm-dialog', !!opts.alarm);
         if (!opts.cls)
             answerContext = null;
         document.querySelector('#modal-content').innerHTML = `<div class="dialog-head"><h2 id="modal-title">${opts.head || esc(title)}</h2>${opts.locked ? '' : `<button type="button" class="iconbtn" data-act="close-modal" aria-label="Stäng">${ic('close')}</button>`}</div><form id="dialog-form" class="dialog-body ${opts.cls || ''}">${body}<div class="form-error" role="alert"></div>${opts.foot || `<div class="dialog-foot">${btn('Avbryt', 'close-modal', { class: 'ghost' })}${handler ? `<button type="submit" class="btn primary">${esc(submit)}</button>` : ''}</div>`}</form>`;
@@ -982,17 +989,85 @@
         }
         D.note(cw, x, a, 'Avtalad prisgrund ändrad: ' + formValue(fd, 'reason') + '. Nya besked krävs för öppna moment.');
     } x.price = next; x.labor = Number(fd.get('labor')); x.material = Number(fd.get('material')); D.note(cw, x, a, 'Prisprognos och fakturaunderlag uppdaterade.'); })); }
-    function reminderDialog(text = '', fromAssistant = false, pre = {}) { showModal('Ny påminnelse', fields([field('Vad behöver följas upp?', textArea('text', text, 'required'), true), field('Datum', input('date', pre.date || D.day(), 'date', 'required')), field('Ansvarig', select('assignee', members(), leadId())), field('Koppla till jobb (valfritt)', select('jobId', [['', 'Ingen koppling'], ...w().jobs.filter(j => !D.closed(j)).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true)]), fd => { formCommit((cw, a) => { D.requireAdmin(cw, a); const data = Object.fromEntries(fd); D.ensure(data.text.trim() && D.member(cw, data.assignee), 'Ange text och ansvarig.'); if (data.jobId)
-        D.scopedJob(cw, data.jobId); cw.reminders.push({ id: D.uid(), ...data, done: false }); }, 'Påminnelsen skapad.'); if (fromAssistant) {
-        chatSuggestion = null;
-        chat.push({ role: 'assistant', text: 'Påminnelsen är sparad i din åtgärdslista.' });
-        render();
-    } }, 'Skapa påminnelse'); }
-    function reminderAction(id) { const r = w().reminders.find(x => x.id === id); if (!r)
-        throw Error('Påminnelsen saknas.'); showModal('Hantera påminnelse', `<h3>${esc(r.text)}</h3><p class="small muted">${esc(name(r.assignee))} · ${esc(fmt(r.date))}</p>${fields([field('Åtgärd', select('action', [['done', 'Markera utförd'], ['move', 'Flytta till nytt datum']], 'done')), field('Nytt datum vid flytt', input('date', D.day(1), 'date', 'required'))])}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = cw.reminders.find(r => r.id === id); D.ensure(x, 'Påminnelsen saknas.'); if (fd.get('action') === 'done')
-        x.done = true;
-    else
-        x.date = formValue(fd, 'date'); })); }
+    /* Reminders. A time is optional: with one, the reminder pops up over the screen once the time has passed and the app is open. */
+    const remindJobs = keep => w().jobs.filter(j => j.id === keep || (j.stage !== 'closed' && !j.paid));
+    function reminderDialog(text = '', fromAssistant = false, pre = {}) {
+        showModal('Ny påminnelse', fields([field('Vad vill du bli påmind om?', textArea('text', text, 'required maxlength="300"'), true), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), field('Klockslag (valfritt)', input('time', pre.time || '', 'time')), field('Vem', select('assignee', members(), leadId())), field('Gäller bil (valfritt)', select('jobId', [['', 'Ingen bil'], ...remindJobs(pre.jobId).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true), '<p class="why full">Med klockslag kommer påminnelsen upp över skärmen när tiden har passerat och appen är öppen. Appen kan inte larma när den är stängd.</p>']), fd => {
+            formCommit((cw, a) => D.saveReminder(cw, a, Object.fromEntries(fd)), 'Påminnelsen är sparad.');
+            if (fromAssistant) {
+                chatSuggestion = null;
+                chat.push({ role: 'assistant', text: 'Påminnelsen är sparad. Du hittar den under Mer → Påminnelser.' });
+                render();
+            }
+        }, 'Spara påminnelse');
+    }
+    const reminderWhen = r => `${D.dayText(r.date)}${r.time ? ' kl ' + r.time : ''}`;
+    function reminderAction(id) {
+        const r = w().reminders.find(x => x.id === id);
+        if (!r)
+            throw Error('Påminnelsen saknas.');
+        const j = r.jobId && w().jobs.find(x => x.id === r.jobId);
+        const head = `<p class="why" style="margin-bottom:12px">${esc(reminderWhen(r))} · ${esc(name(r.assignee))}${j ? ' · ' + esc(j.reg) : ''}</p>`;
+        const choices = r.done ? [['open', 'Gör ej klar'], ['delete', 'Ta bort']] : [['done', 'Klar'], ['move', 'Flytta'], ['delete', 'Ta bort']];
+        showModal(r.text, `${head}${fields([field('Vad vill du göra?', select('action', choices, choices[0][0]), true), `<div class="full move-fields form-grid">${field('Ny dag', input('date', D.day(1), 'date'))}${field('Klockslag (valfritt)', input('time', r.time || '', 'time'))}</div>`])}`, fd => {
+            const act = formValue(fd, 'action');
+            formCommit((cw, a) => act === 'delete' ? D.deleteReminder(cw, a, id) : act === 'move' ? D.moveReminder(cw, a, id, formValue(fd, 'date'), formValue(fd, 'time')) : D.setReminderDone(cw, a, id, act === 'done'), act === 'delete' ? 'Påminnelsen är borttagen.' : act === 'move' ? 'Påminnelsen är flyttad.' : act === 'done' ? 'Klar.' : 'Påminnelsen är öppen igen.');
+        }, 'Spara', { cls: 'reminder-form' });
+    }
+    function reminderRow(r) {
+        const j = r.jobId && w().jobs.find(x => x.id === r.jobId);
+        return `<button type="button" class="side-row reminder-row${r.done ? ' done' : ''}" data-act="reminder-action" data-id="${attr(r.id)}">${ic(r.done ? 'check' : r.time ? 'clock' : 'bell')}<span class="line-main"><strong class="todo">${esc(r.text)}</strong><span class="why">${esc([reminderWhen(r), name(r.assignee), j ? j.reg + ' · ' + j.car : ''].filter(Boolean).join(' · '))}</span></span>${ic('chev')}</button>`;
+    }
+    function remindersView() {
+        const g = D.reminderGroups(w()), group = (title, list, cls = '') => list.length ? `<section class="today-group"><h2${cls ? ` class="${cls}"` : ''}>${title} <span class="count">${list.length}</span></h2><div class="panel today-list">${list.map(reminderRow).join('')}</div></section>` : '';
+        const open = g.late.length + g.today.length + g.later.length;
+        const empty = open ? '' : `<div class="panel panel-pad empty-state"><p>Inga påminnelser just nu.</p><p class="why">Lägg till sådant som är lätt att glömma, till exempel att kolla om en faktura är betald.</p></div>`;
+        return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Påminnelser</h1><p>Med klockslag kommer de upp över skärmen när appen är öppen.</p></div>${btn('Ny påminnelse', 'new-reminder', { class: 'primary', icon: 'plus' })}</div>${empty}${group('Försenade', g.late, 'late')}${group('Idag', g.today)}${group('Kommande', g.later)}${g.done.length ? foldCard('reminders-done', 'Klara', g.done.length, 'De senaste du har bockat av.', `<div class="today-list">${g.done.map(reminderRow).join('')}</div>`) : ''}`;
+    }
+    /* The alarm: reminders whose time has passed, gathered in one window over the screen. No sound, the phone does not allow it without a tap. */
+    const alarmQuiet = new Map();
+    function alarmCheck() {
+        if (role !== 'admin' || modal.open || recog || showComponents || onCustomerPage() || document.hidden)
+            return false;
+        const now = Date.now(), list = D.dueAlarms(w(), leadId()).filter(r => !(alarmQuiet.get(r.id) > now));
+        if (!list.length)
+            return false;
+        alarmDialog(list.map(r => r.id));
+        return true;
+    }
+    function alarmDialog(ids) {
+        const list = ids.map(id => w().reminders.find(r => r.id === id)).filter(Boolean);
+        const item = r => { const j = r.jobId && w().jobs.find(x => x.id === r.jobId); return `<li><strong>${esc(r.text)}</strong><span class="why">${esc([reminderWhen(r), j ? j.reg + ' · ' + j.car : ''].filter(Boolean).join(' · '))}</span>${list.length > 1 ? btn('Klar', 'alarm-done', { id: r.id, class: 'small-btn' }) : ''}</li>`; };
+        const all = ids.join(',');
+        const foot = `<div class="dialog-foot alarm-foot"><div class="alarm-snooze"><span class="why">Påminn igen</span>${btn('Om 1 timme', 'alarm-snooze', { id: all, extra: 'hour' })}${btn('Imorgon kl 7', 'alarm-snooze', { id: all, extra: 'morning' })}${btn('Välj dag', 'alarm-snooze', { id: all, extra: 'pick' })}</div>${btn(list.length > 1 ? 'Klar med alla' : 'Klar', 'alarm-done', { id: all, class: 'primary', icon: 'check' })}</div>`;
+        showModal(list.length > 1 ? `${list.length} påminnelser` : 'Påminnelse', `<ul class="alarm-list">${list.map(item).join('')}</ul>`, null, '', { foot, alarm: true, locked: true });
+        tick();
+    }
+    function alarmAct(act, idText, extra) {
+        const ids = idText.split(',').filter(Boolean);
+        if (act === 'alarm-done') {
+            const shown = (modal.querySelector('.alarm-foot [data-act=alarm-done]')?.dataset.id || '').split(',');
+            formCommit((cw, a) => ids.forEach(id => D.setReminderDone(cw, a, id)), ids.length > 1 ? 'Klara.' : 'Klar.');
+            const left = shown.filter(id => id && !ids.includes(id) && w().reminders.some(r => r.id === id && !r.done));
+            if (left.length)
+                alarmDialog(left);
+            else
+                closeModal();
+            return;
+        }
+        if (extra === 'pick') {
+            const r = w().reminders.find(x => x.id === ids[0]);
+            showModal('Påminn igen', fields([field('Dag', input('date', D.day(1), 'date', `required min="${D.day()}"`)), field('Klockslag', input('time', r?.time || '07:00', 'time', 'required'))]), fd => { formCommit((cw, a) => ids.forEach(id => D.moveReminder(cw, a, id, formValue(fd, 'date'), formValue(fd, 'time'))), 'Du blir påmind igen ' + D.dayText(formValue(fd, 'date')).toLowerCase() + ' kl ' + formValue(fd, 'time') + '.'); closeModal(); }, 'Spara', { locked: true });
+            return;
+        }
+        const [date, time] = extra === 'hour' ? D.stamp(60).split('T') : [D.day(1), '07:00'];
+        formCommit((cw, a) => ids.forEach(id => D.moveReminder(cw, a, id, date, time)), extra === 'hour' ? 'Du blir påmind igen kl ' + time + '.' : 'Du blir påmind igen imorgon kl 7.');
+        closeModal();
+    }
+    /* Closed without a choice, for example with the back gesture: ask again in a quarter of an hour. */
+    modal.addEventListener('close', () => { if (!modal.classList.contains('alarm-dialog')) return; modal.classList.remove('alarm-dialog'); const now = Date.now(); for (const r of D.dueAlarms(w(), leadId())) alarmQuiet.set(r.id, now + 15 * 60000); });
+    setInterval(() => alarmCheck(), 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(alarmCheck, 400); });
     function settingsDialog(act, id) { const cw = w(); if (act === 'new-workspace') {
         showModal('Skapa arbetsplats', fields([field('Företagsnamn', input('name', '', 'text', 'required')), field('Ägarens namn', ownerName('person'), false, OWNER_HELP), field('Verksamhetsområden', `<div class="checkbox-list">${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => check('modules', id, m.name)).join('')}</div>`, true)]), fd => { let wid; formCommit((cw, a, cs) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && formValue(fd, 'person'), 'Ange namn.'); const next = D.createWorkspace(formValue(fd, 'name'), formValue(fd, 'person'), fd.getAll('modules')); wid = next.id; cs.workspaces.push(next); }); changeWorkspace(wid); }, 'Skapa arbetsplats');
         return;
@@ -1099,7 +1174,7 @@
         cw.log = [];
     } }, 'Arbetsplatsen återställd.'); chat = []; chatSuggestion = null; }, 'Återställ'); }
     /* A next step opens its dialog where Tarek is. From Idag he stays on Idag, so the next car comes up in Börja här once it is saved. Only a step without a dialog opens the job card. */
-    function nextAction(id, type, tid) { const j = getJob(id), dialog = ['message', 'answer', 'stopped', 'insurance', 'approval', 'supplement', 'invoice', 'price', 'qc', 'deliver', 'draft', 'part'].includes(type) || (type === 'problem' && tid);
+    function nextAction(id, type, tid) { const j = getJob(id), dialog = ['message', 'answer', 'stopped', 'insurance', 'approval', 'supplement', 'invoice', 'payment', 'price', 'qc', 'deliver', 'draft', 'part'].includes(type) || (type === 'problem' && tid);
     if (!dialog && (view !== 'job' || jobId !== id))
         openJob(id); if (type === 'message')
         customerReply(j);
@@ -1114,6 +1189,8 @@
     }
     else if (type === 'invoice')
         invoice(j);
+    else if (type === 'payment')
+        paidDialog(j);
     else if (type === 'price')
         priceDialog(j);
     else if (type === 'qc')
@@ -1134,7 +1211,12 @@
     } }
     function invoice(j) { showModal('Markera fakturerad', `<p style="margin-bottom:12px">${esc(j.reg)} · Ange referens till fakturan i ekonomisystemet. Detta skapar ingen faktura och betyder inte att betalning mottagits.</p>${field('Fakturareferens', input('ref', '', 'text', 'required'), true)}`, fd => formCommit((cw, a) => D.setStage(cw, a, j.id, 'invoiced', { ref: formValue(fd, 'ref') }), 'Fakturastatus uppdaterad.'), 'Markera fakturerad'); }
     function qcDialog(j) { showModal('Kvalitetskontroll', `<p style="margin-bottom:10px">${esc(j.reg)} · Bekräfta att arbetet är kontrollerat och att bilen kan lämnas ut enligt verkstadens rutiner.</p>${check('ok', 'yes', 'Kvalitetskontroll genomförd.')}${field('Kontrollanteckning', textArea('note'), true)}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x) && x.tasks.length && x.tasks.every(t => t.status === 'done') && !x.supplements.some(s => s.status === 'new') && fd.get('ok') === 'yes', 'Slutför momenten och bekräfta kontrollen.'); x.qc = true; D.note(cw, x, a, 'Kvalitetskontroll klar. ' + formValue(fd, 'note')); }, 'Kvalitetskontroll klar.'), 'Bekräfta kontroll'); }
-    function deliver(j) { showModal('Lämna ut bilen', `<p>Bekräfta att <strong>${esc(j.reg)} · ${esc(j.car)}</strong> har lämnats ut. Jobbet blir synligt i fakturauppföljningen.</p>${check('ok', 'yes', 'Bilen är utlämnad.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta utlämningen.'); D.setStage(cw, a, j.id, 'delivered'); }, 'Bilen är utlämnad. Den ligger nu under Fakturera.'), 'Lämna ut'); }
+    function deliver(j) { showModal('Lämna ut bilen', `<p>Bekräfta att <strong>${esc(j.reg)} · ${esc(j.car)}</strong> har lämnats ut.</p>${check('ok', 'yes', 'Bilen är utlämnad.')}${field('Betalning', select('paid', [['', 'Faktureras'], ['cash', 'Kontant'], ['card', 'Kort eller Swish']], ''), true)}`, fd => { const paid = formValue(fd, 'paid'); formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta utlämningen.'); D.setStage(cw, a, j.id, 'delivered', { paid }); }, paid ? 'Bilen är utlämnad och betald.' : 'Bilen är utlämnad. Den ligger nu under Fakturera.'); }, 'Lämna ut'); }
+    /* Payment: only a note of what has happened. The app takes no payments. */
+    function paidDialog(j) {
+        const ways = j.stage === 'invoiced' ? [['invoice', 'Fakturan betald'], ['cash', 'Kontant'], ['card', 'Kort eller Swish']] : [['cash', 'Kontant'], ['card', 'Kort eller Swish']];
+        showModal('Markera betald', `<p style="margin-bottom:12px">${esc(j.reg)} · ${esc(j.car)}. ${j.stage === 'invoiced' ? `Fakturerad ${esc(dayMonth(j.invoice?.date || D.day()))}.` : 'Kunden betalade vid utlämningen, så ingen faktura behövs.'}</p>${field('Hur betalade kunden?', select('how', ways, ways[0][0]), true)}`, fd => formCommit((cw, a) => D.setPaid(cw, a, j.id, formValue(fd, 'how')), 'Betalningen är registrerad.'), 'Markera betald');
+    }
     function problemClear(j, t) { showModal('Problem löst', `<p style="margin-bottom:12px">${esc(t.name)} · ${esc(t.problem)}</p>${check('ok', 'yes', 'Jag har bedömt att detta hinder är löst.')}`, fd => formCommit((cw, a) => { D.ensure(fd.get('ok') === 'yes', 'Bekräfta att problemet är löst.'); D.clearProblem(cw, a, j.id, t.id); }, 'Problem markerat som löst. Övriga startvillkor gäller fortfarande.')); }
     function partReceived(j, id) { const p = j.parts.find(x => x.id === id); showModal('Registrera mottagen del', `<p>${esc(p?.name)} · ${esc(j.car)} ${esc(j.reg)}</p><p class="small muted">Spara när delen är mottagen och kontrollerad.</p>`, () => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id), p = x.parts.find(p => p.id === id); D.ensure(p && p.status !== 'received' && !D.closed(x), 'Delen är redan registrerad.'); p.status = 'received'; D.note(cw, x, a, 'Reservdel mottagen: ' + p.name); }, 'Reservdel mottagen.'), 'Delen har kommit'); }
     /* Customer contact: a status link by text message, the customer's own page, and the conversation saved on the job.
@@ -1456,6 +1538,14 @@
                 reminderAction(id);
                 return;
             }
+            if (act === 'remind-job') {
+                reminderDialog('', false, { jobId: id });
+                return;
+            }
+            if (act === 'alarm-done' || act === 'alarm-snooze') {
+                alarmAct(act, id, extra);
+                return;
+            }
             if (act === 'plan-date') {
                 planDate = extra;
                 planHour = null;
@@ -1715,6 +1805,9 @@
                     break;
                 case 'invoice':
                     invoice(j);
+                    break;
+                case 'paid':
+                    paidDialog(j);
                     break;
                 case 'close-job':
                     showModal('Avsluta utan reparation', `<p style="margin-bottom:12px">Öppna reparationsmoment avbryts. Redan utfört arbete och historik bevaras. Hantera eventuella återstående ekonomiska eller säkerhetsmässiga frågor utanför demon.</p>${field('Orsak till avslut', textArea('reason', '', 'required'), true)}`, fd => formCommit((cw, a) => D.setStage(cw, a, id, 'closed', { reason: formValue(fd, 'reason') }), 'Jobbet är avslutat utan reparation.'), 'Avsluta utan reparation');

@@ -230,6 +230,8 @@
         ensure(canDeliver(j), 'Slutför samtliga moment, tillägg och kvalitetskontroll först.');
         j.stage = 'delivered';
         j.delivered = day();
+        if (data.paid)
+            j.paid = { date: day(), how: PAID_HOW[data.paid] ? data.paid : 'cash' };
     }
     else if (to === 'invoiced') {
         ensure(j.stage === 'delivered', 'Jobbet måste vara levererat.');
@@ -251,13 +253,76 @@
                 t.status = 'cancelled';
     }
     else
-        throw Error('Ogiltig orderstatus.'); note(w, j, a, to === 'delivered' ? 'Levererad' : to === 'invoiced' ? 'Fakturerad: ' + data.ref : 'Avslutad utan full reparation: ' + data.reason); }
+        throw Error('Ogiltig orderstatus.'); note(w, j, a, to === 'delivered' ? 'Levererad' + (j.paid ? '. ' + paidText(j) : '') : to === 'invoiced' ? 'Fakturerad: ' + data.ref : 'Avslutad utan full reparation: ' + data.reason); }
+    /* Payment. Only a note of what the workshop knows: the app takes no payments. A job is paid at delivery (cash, card or Swish) or after the invoice. */
+    const PAID_HOW = { invoice: 'Fakturan betald', cash: 'Betald kontant', card: 'Betald med kort eller Swish' };
+    const PAY_ASK_DAYS = 14;
+    const needsInvoice = j => j.stage === 'delivered' && !j.paid;
+    const unpaid = j => j.stage === 'invoiced' && !j.paid;
+    const paidText = j => j.paid ? (PAID_HOW[j.paid.how] || 'Betald') + ' ' + shortDay(j.paid.date) : '';
+    /* The day to ask about an unpaid invoice: two weeks after it was sent. */
+    const payAskDay = j => unpaid(j) ? addDays(j.invoice?.date || day(), PAY_ASK_DAYS) : null;
+    function setPaid(w, a, jid, how) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid);
+        ensure(['delivered', 'invoiced'].includes(j.stage), 'Bilen måste vara utlämnad.');
+        ensure(!j.paid, 'Jobbet är redan markerat som betalt.');
+        ensure(Object.hasOwn(PAID_HOW, how), 'Välj hur kunden betalade.');
+        j.paid = { date: day(), how };
+        note(w, j, a, paidText(j));
+    }
+    /* Reminders. Optional time of day: when it has passed and the app is open, the reminder pops up over the screen. The app cannot ring while it is closed. */
+    const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const pad2 = n => String(n).padStart(2, '0');
+    /* Local "YYYY-MM-DDTHH:MM", a number of minutes from now. */
+    const stamp = (minutes = 0) => { const d = new Date(Date.now() + minutes * 60000); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+    const reminderWho = (w, r) => member(w, r.assignee) ? r.assignee : owner(w).id;
+    const reminderAt = r => r.time ? r.date + 'T' + r.time : '';
+    const dueAlarms = (w, personId, at = stamp()) => w.reminders.filter(r => !r.done && r.time && reminderWho(w, r) === personId && reminderAt(r) <= at).sort((a, b) => reminderAt(a).localeCompare(reminderAt(b)));
+    function reminderGroups(w) {
+        const t0 = day(), open = w.reminders.filter(r => !r.done).sort((a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
+        return { late: open.filter(r => r.date < t0), today: open.filter(r => r.date === t0), later: open.filter(r => r.date > t0), done: w.reminders.filter(r => r.done).slice(-10).reverse() };
+    }
+    function saveReminder(w, a, data) {
+        requireAdmin(w, a);
+        const text = String(data.text || '').trim(), time = String(data.time || '');
+        ensure(text && member(w, data.assignee), 'Ange text och ansvarig.');
+        ensure(/^\d{4}-\d\d-\d\d$/.test(data.date || ''), 'Ange ett datum.');
+        ensure(!time || TIME_RE.test(time), 'Ange klockslaget som tt:mm.');
+        if (data.jobId)
+            scopedJob(w, data.jobId);
+        const r = { id: uid(), text, date: data.date, assignee: data.assignee, done: false };
+        if (data.jobId)
+            r.jobId = data.jobId;
+        if (time)
+            r.time = time;
+        w.reminders.push(r);
+        return r;
+    }
+    const findReminder = (w, id) => { const r = w.reminders.find(x => x.id === id); ensure(r, 'Påminnelsen saknas.'); return r; };
+    /* Move to a new day and maybe a time. Snoozing is the same thing: "om 1 timme" is today at a later time. */
+    function moveReminder(w, a, id, date, time = '') {
+        requireAdmin(w, a);
+        const r = findReminder(w, id);
+        ensure(/^\d{4}-\d\d-\d\d$/.test(date || ''), 'Ange ett datum.');
+        ensure(!time || TIME_RE.test(time), 'Ange klockslaget som tt:mm.');
+        r.date = date;
+        if (time)
+            r.time = time;
+        else
+            delete r.time;
+        r.done = false;
+    }
+    function setReminderDone(w, a, id, done = true) { requireAdmin(w, a); findReminder(w, id).done = !!done; }
+    function deleteReminder(w, a, id) { requireAdmin(w, a); findReminder(w, id); w.reminders = w.reminders.filter(r => r.id !== id); }
     /* "lör 19 dec": a date as people say it. */
     const shortDay = d => new Date(d + 'T12:00:00').toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
     function next(w, j) {
         const own = member(w, j.ownerId)?.name || owner(w).name;
         const result = (type, text, detail, priority, date = j.followup || j.due || day(), who = own, tid = '') => ({ jobId: j.id, type, text, detail, priority, date, who, tid });
-        if (j.stage === 'invoiced' || j.stage === 'closed')
+        if (unpaid(j) && payAskDay(j) <= day())
+            return result('payment', 'Fråga om betalningen', 'Fakturerad ' + shortDay(j.invoice.date) + ' · inte betald', 84, payAskDay(j));
+        if (j.stage === 'invoiced' || j.stage === 'closed' || j.paid)
             return null;
         if (j.stage === 'delivered')
             return result('invoice', 'Följ upp faktura', (j.delivered ? 'Lämnades ut ' + shortDay(j.delivered) : 'Utlämnad') + ' · inte fakturerad', 85, j.delivered || day());
@@ -302,7 +367,7 @@
         push('insurance', 'Följ upp försäkringsbesked', ins.name + ' · ' + approval(w, j, ins).reason, date < day() ? 98 : 80, date, ins.id);
     } return out; }
     const actions = w => [...w.jobs.flatMap(j => jobActions(w, j)), ...noticeActions(w), ...w.reminders.filter(r => !r.done).map(r => ({ jobId: r.jobId || '', reminderId: r.id, type: 'reminder', text: r.text, detail: 'Påminnelse', priority: r.date <= day() ? 93 : 55, date: r.date, who: member(w, r.assignee)?.name || owner(w).name }))].sort((a, b) => b.priority - a.priority || a.date.localeCompare(b.date));
-    function metrics(w) { return { active: w.jobs.filter(j => !closed(j)).length, today: w.jobs.filter(j => !closed(j) && j.due === day()).length, urgent: actions(w).filter(x => x.priority >= 75 && x.date <= day()).length, insurance: w.jobs.filter(j => !closed(j) && j.tasks.some(t => !finished(t) && t.payer === 'insurance' && approval(w, j, t).code !== 'go')).length, invoice: w.jobs.filter(j => j.stage === 'delivered').length }; }
+    function metrics(w) { return { active: w.jobs.filter(j => !closed(j)).length, today: w.jobs.filter(j => !closed(j) && j.due === day()).length, urgent: actions(w).filter(x => x.priority >= 75 && x.date <= day()).length, insurance: w.jobs.filter(j => !closed(j) && j.tasks.some(t => !finished(t) && t.payer === 'insurance' && approval(w, j, t).code !== 'go')).length, invoice: w.jobs.filter(needsInvoice).length, unpaid: w.jobs.filter(unpaid).length }; }
     function toggleModule(w, a, id, enabled) { requireAdmin(w, a); ensure(id !== 'core' && Object.hasOwn(MODULES, id), 'Okänd modul.'); if (!enabled) {
         ensure(!w.jobs.some(j => (id === 'insurance' ? (!['invoiced', 'closed'].includes(j.stage) && (j.case || j.tasks.some(t => t.payer === 'insurance' && !finished(t)))) : !closed(j) && j.tasks.some(t => t.area === id && !finished(t)))), 'Det finns öppna jobb som behöver modulen. Avsluta dem först.');
         w.modules = w.modules.filter(x => x !== id);
@@ -348,6 +413,10 @@
     const AREA_DO = { paint: 'lacka', tyres: 'byta däck' };
     const plannedText = (w, t) => `${member(w, t.assignee)?.name || 'Någon'} ${t.date < day() ? 'skulle ha börjat' : 'ska ' + (AREA_DO[t.area] || 'börja')} ${relDay(t.date)} ${t.time}.`;
     function concerns(w, j) {
+        if (unpaid(j) && payAskDay(j) <= day()) {
+            const ownerId = member(w, j.ownerId) ? j.ownerId : owner(w).id;
+            return [{ jobId: j.id, type: 'payment', text: 'Fråga om betalningen', detail: `Fakturerad ${longDay(j.invoice.date)}. Ingen betalning registrerad.`, rank: 56, date: payAskDay(j), who: ownerId, tid: '' }].map(x => Object.assign(x, explain(w, j, x)));
+        }
         if (j.stage === 'invoiced' || j.stage === 'closed')
             return [];
         const ownerId = member(w, j.ownerId) ? j.ownerId : owner(w).id, cust = addressee(j.customer), today = day(), out = [];
@@ -356,6 +425,8 @@
             const m = messages(j).at(-1);
             add('message', `Svara ${cust}`, `”${preview(m.text)}”`, 97, localDay(m.at));
         }
+        if (j.stage === 'delivered' && j.paid)
+            return out;
         if (j.stage === 'delivered') {
             add('invoice', 'Skicka fakturan', 'Bilen lämnades ut ' + longDay(j.delivered || today) + '.', 55, j.delivered);
             return out;
@@ -415,7 +486,7 @@
         if (j.stage !== 'draft' && j.tasks.length && j.tasks.every(t => t.status === 'done'))
             add(j.qc ? 'deliver' : 'qc', j.qc ? 'Lämna ut bilen' : 'Gör kvalitetskontroll', j.qc ? 'Allt är klart och kontrollerat.' : 'Allt arbete är klart.', 60, j.due);
         for (const r of w.reminders.filter(r => !r.done && r.jobId === j.id))
-            add('reminder', r.text, 'Påminnelse', 50, r.date, '', { reminderId: r.id, who: r.assignee || ownerId });
+            add('reminder', r.text, r.time ? 'Påminnelse kl ' + r.time : 'Påminnelse', 50, r.date, '', { reminderId: r.id, who: r.assignee || ownerId });
         for (const x of out)
             Object.assign(x, explain(w, j, x));
         return out.map(({ tasks, risk, ...x }) => x);
@@ -454,7 +525,7 @@
             rows.push({ jobId: j.id, main: items[0], rest: items.slice(1), bucket: items[0].bucket, date: items[0].date });
         }
         for (const r of w.reminders.filter(r => !r.done && (r.assignee || owner(w).id) === personId && !w.jobs.some(j => j.id === r.jobId))) {
-            const x = { jobId: '', reminderId: r.id, type: 'reminder', text: r.text, detail: 'Påminnelse', rank: 50, date: r.date, who: personId, tid: '' };
+            const x = { jobId: '', reminderId: r.id, type: 'reminder', text: r.text, detail: r.time ? 'Påminnelse kl ' + r.time : 'Påminnelse', rank: 50, date: r.date, who: personId, tid: '' };
             x.bucket = bucketOf(x, false);
             rows.push({ jobId: '', main: x, rest: [], bucket: x.bucket, date: x.date });
         }
@@ -545,8 +616,10 @@
     function jobSummary(w, j) {
         if (j.stage === 'closed')
             return { status: null, line: 'Avslutad utan reparation', extra: '' };
+        if (j.paid)
+            return { status: null, line: 'Betald', extra: '' };
         if (j.stage === 'invoiced')
-            return { status: null, line: 'Fakturerad', extra: '' };
+            return { status: null, line: 'Väntar på betalning', extra: '' };
         const status = displayStatus(w, j), out = { status, line: '', extra: '' };
         if (j.stage === 'delivered')
             out.line = 'Skicka fakturan';
@@ -578,7 +651,11 @@
         return out;
     }
     const FLOW = ['Inne', 'Arbete', 'Kontroll', 'Utlämnad', 'Fakturerad'];
+    /* Five steps fit a phone. Once paid, the last step says so, whether the customer paid at the counter or the invoice. */
+    const flowNames = j => j.paid ? [...FLOW.slice(0, 4), 'Betald'] : FLOW;
     function flowStep(j) {
+        if (j.paid)
+            return 4;
         if (j.stage === 'invoiced')
             return 4;
         if (j.stage === 'delivered')
@@ -609,7 +686,7 @@
             const t = j.tasks.find(t => t.id === x.tid), keys = rejectedKeys(t), insurer = insurerKey(t, keys[0]), by = insurer ? company : cust;
             return { issue: x.state || x.text, why: `${x.stateDetail || x.detail} ${member(w, t.assignee)?.name || 'Ingen'} kan inte fortsätta med ${lower(t.name)}.`, answer: { question: `Har ${by} ändrat sitt besked om ${workObject(t)}?`, parts: [{ tid: t.id, keys }], keys, work: workObject(t), source: insurer ? (j.case?.company || 'Försäkringen') : (j.customer || 'Kunden'), by, payment: keys.includes('payment'), stopped: true } };
         }
-        const issue = { message: `${cust} väntar på svar`, invoice: 'Fakturan är inte skickad', draft: 'Jobbet är inte klart', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
+        const issue = { message: `${cust} väntar på svar`, invoice: 'Fakturan är inte skickad', payment: 'Fakturan är inte betald', draft: 'Jobbet är inte klart', supplement: 'En ny skada behöver bedömas', qc: 'Kvalitetskontrollen är inte gjord', deliver: 'Bilen är klar att lämnas ut', price: x.detail.replace(/\.$/, '') }[x.type] || x.text;
         return { issue, why: x.type === 'price' ? `Prata med ${cust} innan arbetet fortsätter.` : x.detail };
     }
     /* Customer contact. The customer gets a link to a status page and can write to the workshop there. The conversation is saved on the job.
@@ -1218,7 +1295,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_ASK_DAYS, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

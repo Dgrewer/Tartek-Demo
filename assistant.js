@@ -116,7 +116,7 @@
     function jobAnswer(w, j) {
         const s = D.displayStatus(w, j), open = j.tasks.filter(t => !D.finished(t)), done = j.tasks.length - open.length;
         const lead = `${carLine(j)}, ${j.customer}. ${say(s).replace(/[.]?$/, '.')}`;
-        const note = !D.closed(j) ? `Lämnas ut ${dayText(j.due)}. ${done} av ${j.tasks.length} moment klara.` : j.stage === 'delivered' ? 'Bilen är utlämnad och ska faktureras.' : 'Jobbet är avslutat.';
+        const note = !D.closed(j) ? `Lämnas ut ${dayText(j.due)}. ${done} av ${j.tasks.length} moment klara.` : D.needsInvoice(j) ? 'Bilen är utlämnad och ska faktureras.' : D.unpaid(j) ? `Fakturerad ${shortDay(j.invoice.date)}. Inte betald ännu.` : j.paid ? D.paidText(j) + '.' : 'Jobbet är avslutat.';
         const items = open.map(t => { const st = D.displayStatus(w, j, t); return item(t.name, `${t.assignee ? name(w, t.assignee) : 'Ingen ansvarig'}, ${dayText(t.date)} ${t.time}`, say(st), j.id); });
         return { lead, note, items, text: [lead, note, ...items.map(plain)].join('\n'), buttons: [openJob(j)] };
     }
@@ -217,8 +217,12 @@
             const list = D.noticeActions(w);
             return actionList(w, list, l => `Inte alla har bekräftat ännu. ${count(l.length, 'sak väntar', 'saker väntar')} på dig.`, 'Alla har bekräftat sina order, och inga meddelanden väntar på dig.');
         }
-        if (has(l, 'faktur', 'betalt', 'skicka rakning', 'ta betalt')) {
-            const list = w.jobs.filter(j => j.stage === 'delivered');
+        if (has(l, 'obetal', 'betalning', 'betald', 'betalat', 'fatt betalt', 'inte betalt')) {
+            const list = w.jobs.filter(D.unpaid).sort((a, b) => a.invoice.date.localeCompare(b.invoice.date));
+            return listAnswer(`${count(list.length, 'faktura', 'fakturor')} är inte betald${list.length === 1 ? '' : 'a'}.`, list.map(j => item(j.reg, j.car, `Fakturerad ${shortDay(j.invoice.date)} · ${j.customer}`, j.id)), 'Alla skickade fakturor är betalda.');
+        }
+        if (has(l, 'faktur', 'skicka rakning', 'ta betalt')) {
+            const list = w.jobs.filter(D.needsInvoice);
             return listAnswer(`${count(list.length, 'jobb ska', 'jobb ska')} faktureras.`, list.map(j => item(j.reg, j.car, `Lämnades ut ${shortDay(j.delivered || j.due)} · ${j.customer}`, j.id)), 'Inga jobb väntar på faktura.');
         }
         if (has(l, 'lamnas', 'utlamn', 'leverans', 'leverer', 'hamta', 'hamtas', 'klar for', 'blir klar', 'ska ut')) {

@@ -87,6 +87,7 @@
             if (j.share !== undefined)
                 need(j.share && uid(j.share.token) && text(j.share.sent));
             need(j.imported === undefined || date(j.imported));
+            need(j.paid === undefined || (j.paid && date(j.paid.date) && Object.hasOwn(D.PAID_HOW, j.paid.how) && ['delivered', 'invoiced'].includes(j.stage)));
             if (j.messages !== undefined)
                 need(objects(j.messages) && unique(j.messages.map(m => m.id)) && j.messages.every(m => uid(m.id) && ['customer', 'workshop'].includes(m.from) && text(m.text) && m.text.trim() && m.text.length <= D.MESSAGE_MAX && text(m.at) && (m.from === 'customer' || member(m.by)) && (m.kind === undefined || (m.kind === 'decision' && m.from === 'customer' && ['yes', 'no'].includes(m.decision))) && ['notified', 'handled'].every(k => m[k] === undefined || text(m[k]))));
         }
@@ -94,7 +95,7 @@
         /* Notes about customers and cars came later. Older backups have none. */
         if (w.notes !== undefined)
             need(objects(w.notes) && unique(w.notes.map(n => n.id)) && w.notes.every(n => uid(n.id) && ['customer', 'car'].includes(n.kind) && text(n.key) && n.key && text(n.label) && text(n.text) && n.text.trim() && n.text.length <= D.NOTE_MAX && typeof n.important === 'boolean' && text(n.at) && member(n.by) && (n.edited === undefined || (text(n.edited) && member(n.editedBy)))));
-        need(unique(w.jobs.flatMap(j => j.photos.map(p => p.id))) && w.reminders.every(r => uid(r.id) && text(r.text) && date(r.date) && member(r.assignee) && typeof r.done === 'boolean' && (!r.jobId || w.jobs.some(j => j.id === r.jobId))));
+        need(unique(w.jobs.flatMap(j => j.photos.map(p => p.id))) && w.reminders.every(r => uid(r.id) && text(r.text) && date(r.date) && member(r.assignee) && typeof r.done === 'boolean' && (r.time === undefined || r.time === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(r.time)) && (!r.jobId || w.jobs.some(j => j.id === r.jobId))));
         need(Object.values(w.templates).every(v => arr(v) && v.every(text)));
         return w;
     }
