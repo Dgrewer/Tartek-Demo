@@ -873,3 +873,12 @@ button.chat-item:hover { background: #f5f8f7; }
 .chat-items.col .chat-item { display: grid; grid-template-columns: var(--kw, 6ch) 1fr; column-gap: 8px; }
 .chat-items.col .ci-key { margin: 0; font-variant-numeric: tabular-nums; }
 .chat-more { margin-top: 8px; }
+/* Fredriks val: assistentens bubblor är blå med vit text, dina egna är vita. */
+.chat-log .chat-message { background: var(--blue); border-color: var(--blue); color: #fff; }
+.chat-log .chat-message.user { background: #fff; border-color: var(--line); color: var(--ink); }
+.chat-log .chat-message:not(.user) .muted, .chat-log .chat-message:not(.user) .ci-sub, .chat-log .chat-message:not(.user) .chat-note { color: #e3eff5; }
+.chat-log .chat-items li { border-top-color: rgba(255, 255, 255, .28); }
+.chat-log button.chat-item:hover { background: rgba(255, 255, 255, .1); }
+.chat-log .chat-message:not(.user) .btn { background: #fff; color: var(--ink); border-color: #fff; }
+.chat-log .chat-message:not(.user) .btn.primary { background: var(--nav); color: #fff; border-color: var(--nav); }
+.chat-log .chat-message:not(.user) button.chat-item:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
