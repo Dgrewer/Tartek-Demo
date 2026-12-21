@@ -990,7 +990,8 @@
     modal.addEventListener('change', e => { if (e.target.name === 'jobId' && e.target.closest('.reminder-new')) { const row = modal.querySelector('.preset-row'); if (row) row.outerHTML = presetRow(e.target.value); } });
     const remindJobs = keep => w().jobs.filter(j => j.id === keep || (j.stage !== 'closed' && !j.paid));
     function reminderDialog(text = '', fromAssistant = false, pre = {}) {
-        showModal('Ny påminnelse', fields([`<div class="field full" role="group" aria-label="Snabbval"><span aria-hidden="true">Snabbval</span>${presetRow(pre.jobId || '')}</div>`, field('Vad vill du bli påmind om?', textArea('text', text, 'required maxlength="300"'), true), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), timePick(pre.time || ''), field('Vem', select('assignee', members(), leadId())), field('Gäller bil (valfritt)', select('jobId', [['', 'Ingen bil'], ...remindJobs(pre.jobId).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true), '<p class="why full">Med klockslag kommer påminnelsen upp över skärmen när tiden har passerat och appen är öppen. Appen kan inte larma när den är stängd.</p>']), fd => {
+        reminderCtx = { fromAssistant };
+        showModal('Ny påminnelse', fields([`<div class="field full" role="group" aria-label="Snabbval"><span class="preset-head"><span aria-hidden="true">Snabbval</span><button type="button" class="text-link" data-act="presets-edit">Ändra snabbval</button></span>${presetRow(pre.jobId || '')}</div>`, field('Vad vill du bli påmind om?', textArea('text', text, 'required maxlength="300"'), true), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), timePick(pre.time || ''), field('Vem', select('assignee', members(), leadId())), field('Gäller bil (valfritt)', select('jobId', [['', 'Ingen bil'], ...remindJobs(pre.jobId).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true), '<p class="why full">Med klockslag kommer påminnelsen upp över skärmen när tiden har passerat och appen är öppen. Appen kan inte larma när den är stängd.</p>']), fd => {
             formCommit((cw, a) => D.saveReminder(cw, a, Object.fromEntries(fd)), 'Påminnelsen är sparad.');
             if (fromAssistant) {
                 chatSuggestion = null;
@@ -998,6 +999,38 @@
                 render();
             }
         }, 'Spara påminnelse', { cls: 'reminder-new' });
+    }
+    /* Snabbval: the workshop chooses which ready-made reminders it wants. From Ny påminnelse, Klar goes back there with what was filled in. */
+    let reminderCtx = { fromAssistant: false }, presetsBack = null;
+    function presetsDialog(back = presetsBack) {
+        presetsBack = back;
+        const list = D.presetList(w()), row = p => `<div class="preset-item"><span class="line-main"><strong>${esc(p.label)}</strong><span class="why">${esc(p.when)}${p.own ? ' · Eget' : ''}</span></span>${p.hidden ? btn('Visa igen', 'preset-restore', { id: p.key, class: 'smallbtn' }) : btn('Ta bort', 'preset-remove', { id: p.key, class: 'smallbtn' })}</div>`;
+        const group = (title, items) => items.length ? `<section class="preset-group"><h3>${title}</h3>${items.map(row).join('')}</section>` : '';
+        const shown = scope => list.filter(p => !p.hidden && p.scope === scope), hidden = list.filter(p => p.hidden);
+        const body = `<p class="why">Snabbvalen fyller i texten, dagen och klockslaget åt dig i Ny påminnelse. Ta bort de ni inte behöver och lägg till egna.</p>${group('När en bil är vald', shown('car'))}${group('Utan bil', shown('general'))}${shown('car').length + shown('general').length ? '' : '<p class="why">Inga snabbval kvar.</p>'}${group('Borttagna standardval', hidden)}`;
+        const foot = `<div class="dialog-foot">${btn('Klar', 'presets-done', { class: 'ghost' })}${btn('Nytt snabbval', 'preset-new', { class: 'primary', icon: 'plus' })}</div>`;
+        showModal('Snabbval', body, null, '', { cls: 'presets-form', foot });
+    }
+    function presetsDone() {
+        const back = presetsBack;
+        presetsBack = null;
+        if (back)
+            back();
+        else
+            closeModal();
+    }
+    function presetForm(scope = 'car') {
+        const days = Object.entries(D.PRESET_DAYS).map(([k, v]) => [k, v]);
+        showModal('Nytt snabbval', fields([field('Vad ska det heta?', input('label', '', 'text', `required maxlength="${D.PRESET_LABEL_MAX}" placeholder="Till exempel Tvätta bilen"`), true), field('Gäller', select('scope', [['car', 'En bil'], ['general', 'Ingen bil']], scope), true), field('Dag', select('days', days, '1'), true), timePick('')]), fd => {
+            formCommit((cw, a) => D.savePreset(cw, a, { label: formValue(fd, 'label'), scope: formValue(fd, 'scope'), days: Number(formValue(fd, 'days')), time: formValue(fd, 'time') }), 'Snabbvalet är sparat.');
+            setTimeout(() => presetsDialog());
+        }, 'Spara snabbval', { cls: 'preset-new-form', foot: `<div class="dialog-foot">${btn('Avbryt', 'presets-list', { class: 'ghost' })}<button type="submit" class="btn primary">Spara snabbval</button></div>` });
+    }
+    function presetChange(fn, msg) {
+        commit(fn);
+        render();
+        toast(msg);
+        presetsDialog();
     }
     const reminderWhen = r => `${D.dayText(r.date)}${r.time ? ' kl ' + r.time : ''}`;
     function reminderAction(id) {
@@ -1020,7 +1053,7 @@
         const g = D.reminderGroups(w()), group = (title, list, cls = '') => list.length ? `<section class="today-group"><h2${cls ? ` class="${cls}"` : ''}>${title} <span class="count">${list.length}</span></h2><div class="panel today-list">${list.map(reminderRow).join('')}</div></section>` : '';
         const open = g.late.length + g.today.length + g.later.length;
         const empty = open ? '' : `<div class="panel panel-pad empty-state"><p>Inga påminnelser just nu.</p><p class="why">Lägg till sådant som är lätt att glömma, till exempel att kolla om en faktura är betald.</p></div>`;
-        return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Påminnelser</h1><p>Med klockslag kommer de upp över skärmen när appen är öppen.</p></div>${btn('Ny påminnelse', 'new-reminder', { class: 'primary', icon: 'plus' })}</div>${empty}${group('Försenade', g.late, 'late')}${group('Idag', g.today)}${group('Kommande', g.later)}${g.done.length ? foldCard('reminders-done', 'Klara', g.done.length, 'De senaste du har bockat av.', `<div class="today-list">${g.done.map(reminderRow).join('')}</div>`) : ''}`;
+        return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Påminnelser</h1><p>Med klockslag kommer de upp över skärmen när appen är öppen.</p></div>${btn('Ny påminnelse', 'new-reminder', { class: 'primary', icon: 'plus' })}</div>${empty}${group('Försenade', g.late, 'late')}${group('Idag', g.today)}${group('Kommande', g.later)}${g.done.length ? foldCard('reminders-done', 'Klara', g.done.length, 'De senaste du har bockat av.', `<div class="today-list">${g.done.map(reminderRow).join('')}</div>`) : ''}<div class="reminders-foot">${btn('Ändra snabbval', 'presets', { class: 'ghost', icon: 'settings' })}</div>`;
     }
     /* The alarm: reminders whose time has passed, gathered in one window over the screen. No sound, the phone does not allow it without a tap. */
     const alarmQuiet = new Map();
@@ -1530,6 +1563,35 @@
             }
             if (act === 'new-reminder') {
                 reminderDialog();
+                return;
+            }
+            if (act === 'presets') {
+                presetsDialog(null);
+                return;
+            }
+            if (act === 'presets-edit') {
+                const f = el.closest('form'), keep = { text: f.querySelector('[name=text]').value, pre: { jobId: f.querySelector('[name=jobId]').value, date: f.querySelector('[name=date]').value, time: f.querySelector('[name=time]').value } }, from = reminderCtx.fromAssistant;
+                presetsDialog(() => reminderDialog(keep.text, from, keep.pre));
+                return;
+            }
+            if (act === 'presets-list') {
+                presetsDialog();
+                return;
+            }
+            if (act === 'presets-done') {
+                presetsDone();
+                return;
+            }
+            if (act === 'preset-new') {
+                presetForm();
+                return;
+            }
+            if (act === 'preset-remove') {
+                presetChange((cw, a) => D.removePreset(cw, a, id), id.startsWith('c:') ? 'Snabbvalet är borttaget.' : 'Snabbvalet är borttaget. Du kan visa det igen längre ner.');
+                return;
+            }
+            if (act === 'preset-restore') {
+                presetChange((cw, a) => D.restorePreset(cw, a, id), 'Snabbvalet visas igen.');
                 return;
             }
             if (act === 'reminder-action') {

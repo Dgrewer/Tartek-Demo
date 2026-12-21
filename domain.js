@@ -302,10 +302,29 @@
     /* Ready-made reminders: one tap fills in text, day and time, and all of it can be changed.
        Only what the app does not already remind about by itself: no "Skicka fakturan" after delivery, no "Fråga om betalningen" after 14 days, no parts, insurance, customer replies or delivery. */
     const roundUp5 = (minutes) => { const [d, t] = stamp(minutes).split('T'); let [h, m] = t.split(':').map(Number); m = Math.ceil(m / 5) * 5; if (m === 60) { m = 0; h++; } return h > 23 ? [addDays(d, 1), '08:00'] : [d, `${pad2(h)}:${pad2(m)}`]; };
+    /* Snabbval. Standardvalen kan döljas och egna kan läggas till; båda sparas på arbetsplatsen. */
+    const DEFAULT_PRESETS = [
+        { key: 'call', label: 'Ring kunden', scope: 'car', when: 'Om två timmar' },
+        { key: 'pay', label: 'Påminn om betalning', scope: 'car', when: 'Om 7 dagar kl 09:00' },
+        { key: 'invoice', label: 'Kolla att fakturan är skickad', scope: 'car', when: 'Imorgon kl 09:00' },
+        { key: 'quote', label: 'Följ upp offerten', scope: 'car', when: 'Om 3 dagar' },
+        { key: 'check', label: 'Boka efterkontroll', scope: 'car', when: 'Om 30 dagar' },
+        { key: 'status', label: 'Uppdatera status i appen', scope: 'car', when: 'Idag kl 16:00' },
+        { key: 'material', label: 'Beställ lack eller material', scope: 'general', when: 'Imorgon kl 08:00' },
+        { key: 'supplier', label: 'Ring leverantören', scope: 'general', when: 'Imorgon kl 08:00' },
+        { key: 'bill', label: 'Betala leverantörsfaktura', scope: 'general', when: 'Om 3 dagar kl 09:00' },
+        { key: 'cash', label: 'Stäm av kassan', scope: 'general', when: 'Idag kl 17:00' },
+        { key: 'service', label: 'Service på utrustning', scope: 'general', when: 'Om 7 dagar' }
+    ];
+    const PRESET_DAYS = { 0: 'Idag', 1: 'Imorgon', 3: 'Om 3 dagar', 7: 'Om 7 dagar', 30: 'Om 30 dagar' };
+    const PRESET_LABEL_MAX = 40;
+    const presetsHidden = w => w.presetsHidden || [], presetsCustom = w => w.presetsCustom || [];
+    const presetWhen = c => PRESET_DAYS[c.days] + (c.time ? ' kl ' + c.time : '');
     function reminderPresets(w, j) {
-        const out = [], add = (key, label, text, date, time = '') => out.push({ key, label, text, date: time && date + 'T' + time <= stamp() ? addDays(date, 1) : date, time }); /* A time today that has already passed moves to tomorrow. */
+        const hidden = new Set(presetsHidden(w)), out = [], add = (key, label, text, date, time = '') => { if (!hidden.has(key)) out.push({ key, label, text, date: time && date + 'T' + time <= stamp() ? addDays(date, 1) : date, time }); }; /* A time today that has already passed moves to tomorrow. */
+        const car = j && `${j.reg} ${j.car}`;
         if (j) {
-            const cust = j.customer || 'kunden', car = `${j.reg} ${j.car}`, handedOver = ['delivered', 'invoiced'].includes(j.stage);
+            const cust = j.customer || 'kunden', handedOver = ['delivered', 'invoiced'].includes(j.stage);
             const [d2, t2] = roundUp5(120);
             add('call', 'Ring kunden', `Ring ${cust} om ${car}.`, d2, t2);
             if (handedOver && !j.paid)
@@ -317,14 +336,56 @@
             if (handedOver)
                 add('check', 'Boka efterkontroll', `Boka efterkontroll med ${cust} för ${car}.`, day(30));
             add('status', 'Uppdatera status i appen', `Uppdatera status för ${car} i appen.`, day(), '16:00');
-            return out;
         }
-        add('material', 'Beställ lack eller material', 'Beställ lack eller material.', day(1), '08:00');
-        add('supplier', 'Ring leverantören', 'Ring leverantören.', day(1), '08:00');
-        add('bill', 'Betala leverantörsfaktura', 'Betala leverantörsfakturan.', day(3), '09:00');
-        add('cash', 'Stäm av kassan', 'Stäm av kassan: kontant och Swish.', day(), '17:00');
-        add('service', 'Service på utrustning', 'Service på utrustningen: lackbox, filter eller lyft.', day(7));
+        else {
+            add('material', 'Beställ lack eller material', 'Beställ lack eller material.', day(1), '08:00');
+            add('supplier', 'Ring leverantören', 'Ring leverantören.', day(1), '08:00');
+            add('bill', 'Betala leverantörsfaktura', 'Betala leverantörsfakturan.', day(3), '09:00');
+            add('cash', 'Stäm av kassan', 'Stäm av kassan: kontant och Swish.', day(), '17:00');
+            add('service', 'Service på utrustning', 'Service på utrustningen: lackbox, filter eller lyft.', day(7));
+        }
+        for (const c of presetsCustom(w).filter(c => (c.scope === 'car') === !!j)) {
+            const base = c.label.replace(/[.!]+$/, '');
+            add('c:' + c.id, c.label, (car ? `${base} – ${car}` : base) + '.', day(c.days), c.time || '');
+        }
         return out;
+    }
+    /* Everything for the Snabbval page: defaults (also hidden ones) and the workshop's own. */
+    function presetList(w) {
+        const hidden = new Set(presetsHidden(w));
+        return [
+            ...DEFAULT_PRESETS.map(p => ({ key: p.key, label: p.label, scope: p.scope, when: p.when, own: false, hidden: hidden.has(p.key) })),
+            ...presetsCustom(w).map(c => ({ key: 'c:' + c.id, label: c.label, scope: c.scope, when: presetWhen(c), own: true, hidden: false }))
+        ];
+    }
+    function savePreset(w, a, data) {
+        requireAdmin(w, a);
+        const label = String(data.label || '').trim().replace(/\s+/g, ' '), time = String(data.time || ''), days = Number(data.days);
+        ensure(label, 'Skriv vad snabbvalet ska heta.');
+        ensure(label.length <= PRESET_LABEL_MAX, `Högst ${PRESET_LABEL_MAX} tecken.`);
+        ensure(['car', 'general'].includes(data.scope), 'Välj om snabbvalet gäller en bil.');
+        ensure(Object.hasOwn(PRESET_DAYS, days), 'Välj dag.');
+        ensure(!time || TIME_RE.test(time), 'Ange klockslaget som tt:mm.');
+        ensure(!presetList(w).some(p => !p.hidden && p.scope === data.scope && p.label.toLowerCase() === label.toLowerCase()), 'Det snabbvalet finns redan.');
+        const c = { id: uid(), label, scope: data.scope, days, time };
+        w.presetsCustom = [...presetsCustom(w), c];
+        return c;
+    }
+    function removePreset(w, a, key) {
+        requireAdmin(w, a);
+        if (key.startsWith('c:')) {
+            ensure(presetsCustom(w).some(c => 'c:' + c.id === key), 'Snabbvalet saknas.');
+            w.presetsCustom = presetsCustom(w).filter(c => 'c:' + c.id !== key);
+            return;
+        }
+        ensure(DEFAULT_PRESETS.some(p => p.key === key), 'Snabbvalet saknas.');
+        if (!presetsHidden(w).includes(key))
+            w.presetsHidden = [...presetsHidden(w), key];
+    }
+    function restorePreset(w, a, key) {
+        requireAdmin(w, a);
+        ensure(DEFAULT_PRESETS.some(p => p.key === key), 'Snabbvalet saknas.');
+        w.presetsHidden = presetsHidden(w).filter(k => k !== key);
     }
     const findReminder = (w, id) => { const r = w.reminders.find(x => x.id === id); ensure(r, 'Påminnelsen saknas.'); return r; };
     /* Move to a new day and maybe a time. Snoozing is the same thing: "om 1 timme" is today at a later time. */
@@ -1322,7 +1383,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { reminderPresets, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_ASK_DAYS, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { reminderPresets, presetList, savePreset, removePreset, restorePreset, DEFAULT_PRESETS, PRESET_DAYS, PRESET_LABEL_MAX, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_ASK_DAYS, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else
