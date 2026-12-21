@@ -661,7 +661,12 @@
     function speak(text) { const synth = globalThis.speechSynthesis; if (!synth || !globalThis.SpeechSynthesisUtterance) return; synth.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/•/g, '').replace(/·/g, ',')); u.lang = 'sv-SE'; const v = synth.getVoices().find(x => /^sv/i.test(x.lang)); if (v) u.voice = v; synth.speak(u); }
     /* iPhone visar bara tangentbordet när fältet markeras direkt i en fingerhändelse. Testet på iPhone visade att det fungerar när fältet markeras i touchend, men inte i tidtagare, pointerup eller click. Därför öppnas frågerutan först när fingret släpps. */
     let armedAsk = false;
-    const needsKeyboard = () => !SR || ((navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)));
+    const iosHome = () => (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+    /* Prova tal: the iPhone home-screen app tries the app's own speech once. 'ok' means long-press talks directly from then on; 'no' hides the button for good. */
+    const TALK_KEY = 'tartek-tal-hemskarm';
+    const talkTrial = () => { try { return localStorage.getItem(TALK_KEY) || ''; } catch { return 'no'; } };
+    const setTalkTrial = v => { try { v ? localStorage.setItem(TALK_KEY, v) : localStorage.removeItem(TALK_KEY); } catch { /* the trial is simply offered again */ } };
+    const needsKeyboard = () => !SR || (iosHome() && talkTrial() !== 'ok');
     /* Keeps --vv-top/--vv-h in step with the visible area, which shrinks and shifts on iPhone when the keyboard opens. */
     if (globalThis.visualViewport) {
         const vv = visualViewport, root = document.documentElement;
@@ -671,10 +676,26 @@
     function openAsk(focus = true) {
         const home = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
         const tip = SR && home ? (focus ? '' : 'Släpp, så kommer tangentbordet. ') + 'Tryck på mikrofonen på tangentbordet och tala, så skriver telefonen det du säger. Tryck sedan på Fråga.' : 'Den här webbläsaren kan inte tolka tal. Tryck på mikrofonen på tangentbordet och tala, eller skriv frågan.';
-        showModal('Fråga assistenten', `<p class="muted">${esc(tip)}</p><div class="field full"><label for="ask-q">Din fråga</label><input id="ask-q" name="q" type="text" autocomplete="off" enterkeyhint="send" placeholder="Till exempel: Vad gör Samir imorgon?"></div>`, fd => { const text = String(fd.get('q') || '').trim(); if (!text) throw new Error('Säg eller skriv din fråga först.'); setTimeout(() => ask(text, true)); }, 'Fråga', { cls: 'ask-form' });
+        showModal('Fråga assistenten', `<p class="muted">${esc(tip)}</p><div class="field full"><label for="ask-q">Din fråga</label><input id="ask-q" name="q" type="text" autocomplete="off" enterkeyhint="send" placeholder="Till exempel: Vad gör Samir imorgon?"></div>`, fd => { const text = String(fd.get('q') || '').trim(); if (!text) throw new Error('Säg eller skriv din fråga först.'); setTimeout(() => ask(text, true)); }, 'Fråga', { cls: 'ask-form', foot: `<div class="dialog-foot">${SR && iosHome() && !talkTrial() ? `<button type="button" class="btn" data-act="try-talk">${ic('mic')}Prova tal</button><span class="foot-gap"></span>` : ''}${btn('Avbryt', 'close-modal', { class: 'ghost' })}<button type="submit" class="btn primary">Fråga</button></div>` });
         if (focus)
             document.querySelector('#modal input[name=q]')?.focus();
     }
+    function tryTalk() {
+        const tip = document.querySelector('#modal p.muted'), button = document.querySelector('#modal [data-act=try-talk]'), field = document.querySelector('#modal input[name=q]');
+        if (!button || recog) return;
+        const r = new SR(); recog = r; let got = '';
+        r.lang = 'sv-SE'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+        button.disabled = true; if (tip) tip.textContent = 'Säg din fråga nu …';
+        const give = () => { button.remove(); document.querySelector('#modal .dialog-foot .foot-gap')?.remove(); };
+        r.onresult = e => { got = [...e.results].map(x => x[0].transcript).join(' '); if (field) field.value = got;
+            if ([...e.results].every(x => x.isFinal) && got.trim()) { recog = null; setTalkTrial('ok'); closeModal(); toast('Tal fungerar. Håll in loggan eller menyraden, så lyssnar appen direkt.'); ask(got.trim(), true); } };
+        r.onerror = e => { if (recog !== r) return; recog = null;
+            if (e.error === 'no-speech' || e.error === 'aborted') { button.disabled = false; if (tip) tip.textContent = 'Jag hörde inget. Tryck på Prova tal och försök igen.'; return; }
+            setTalkTrial('no'); give(); if (tip) tip.textContent = 'Tal i appen fungerar inte i hemskärmsappen på den här telefonen. Tryck på mikrofonen på tangentbordet och tala i stället, och tryck sedan på Fråga.'; };
+        r.onend = () => { if (recog !== r) return; recog = null; if (!got.trim()) { button.disabled = false; if (tip) tip.textContent = 'Jag hörde inget. Tryck på Prova tal och försök igen.'; } };
+        try { r.start(); } catch { recog = null; setTalkTrial('no'); give(); if (tip) tip.textContent = 'Tal i appen fungerar inte här. Använd mikrofonen på tangentbordet.'; }
+    }
+    modal.addEventListener('click', e => { if (e.target.closest('[data-act=try-talk]')) { e.preventDefault(); e.stopPropagation(); tryTalk(); } }, true);
     function listen(fromHold = false) {
         globalThis.speechSynthesis?.cancel();
         /* Held: the question window opens at once while the finger is still down. The keyboard (with its microphone) comes when the finger lets go, which is the only moment iPhone allows it. */
@@ -687,7 +708,7 @@
         showModal('Jag lyssnar', `<div class="listen"><span class="listen-pulse" aria-hidden="true">${ic('mic')}</span><p class="listen-text" aria-live="polite">Säg din fråga, till exempel ”Vad gör Samir imorgon?”</p></div>`, () => { const text = heard.trim(); recog?.stop(); recog = null; if (!text) { setTimeout(listen); return; } setTimeout(() => ask(text, true)); }, 'Klar', { cls: 'listen-form' });
         const out = () => document.querySelector('.listen-text');
         r.onresult = e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); recog = null; closeModal(); ask(text, true); } };
-        r.onerror = e => { if (recog !== r) return; recog = null; const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan (på iPhone: Inställningar, Safari, Mikrofon) eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg && out()) { out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } };
+        r.onerror = e => { if (recog !== r) return; recog = null; if (iosHome() && /not-allowed/.test(e.error)) setTalkTrial(''); /* talet slutade fungera: tillbaka till tangentbordet nästa gång */ const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan (på iPhone: Inställningar, Safari, Mikrofon) eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg && out()) { out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } };
         r.onend = () => { if (recog === r) { recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) { out().textContent = 'Jag hörde inget. Försök igen.'; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } } };
         try { r.start(); } catch (e) { recog = null; toast('Taligenkänningen kunde inte starta.', true); }
     }
