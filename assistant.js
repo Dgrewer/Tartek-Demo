@@ -91,10 +91,13 @@
             const last = norm(j.customer).split(' ').at(-1);
             if (last && last.length >= 3 && ws.some(x => x === last || x === last + 's')) score += 3;
             if (norm(j.customer).length > 5 && l.includes(norm(j.customer))) score += 4;
+            const first = norm(j.customer).split(' ')[0];
+            if (first && first.length >= 3 && first !== last && ws.some(x => x === first || x === first + 's')) score += 2;
             return { j, score };
         }).filter(x => x.score > 0);
-        const open = scored.filter(x => !D.closed(x.j));
-        const pool = (open.length ? open : scored).sort((a, b) => b.score - a.score);
+        /* G17: an open job first, then one that still waits for an invoice or a payment, then the rest. */
+        const open = scored.filter(x => !D.closed(x.j)), money = scored.filter(x => D.needsInvoice(x.j) || D.unpaid(x.j));
+        const pool = (open.length ? open : money.length ? money : scored).sort((a, b) => b.score - a.score);
         return pool.filter(x => x.score === pool[0]?.score).map(x => x.j);
     }
 
@@ -115,7 +118,8 @@
 
     function jobAnswer(w, j) {
         const s = D.displayStatus(w, j), open = j.tasks.filter(t => !D.finished(t)), done = j.tasks.length - open.length;
-        const lead = `${carLine(j)}, ${j.customer}. ${say(s).replace(/[.]?$/, '.')}`;
+        const state = D.unpaid(j) ? 'Väntar på betalning.' : D.needsInvoice(j) ? 'Utlämnad, inte fakturerad.' : j.paid ? 'Betald.' : say(s).replace(/[.]?$/, '.');
+        const lead = `${carLine(j)}, ${j.customer}. ${state}`;
         const note = !D.closed(j) ? `Lämnas ut ${dayText(j.due)}. ${done} av ${j.tasks.length} moment klara.` : D.needsInvoice(j) ? 'Bilen är utlämnad och ska faktureras.' : D.unpaid(j) ? `Fakturerad ${shortDay(j.invoice.date)}. Inte betald ännu.` : j.paid ? D.paidText(j) + '.' : 'Jobbet är avslutat.';
         const items = open.map(t => { const st = D.displayStatus(w, j, t); return item(t.name, `${t.assignee ? name(w, t.assignee) : 'Ingen ansvarig'}, ${dayText(t.date)} ${t.time}`, say(st), j.id); });
         return { lead, note, items, text: [lead, note, ...items.map(plain)].join('\n'), buttons: [openJob(j)] };
@@ -146,17 +150,35 @@
 
     const actionRow = (w, a) => item(a.jobId ? w.jobs.find(j => j.id === a.jobId)?.reg || '' : '', a.text, [a.detail, a.who].filter(Boolean).join(' · '), a.jobId);
     const actionList = (w, list, lead, empty) => listAnswer(lead(list), list.map(a => actionRow(w, a)), empty);
+    /* G11: what needs the lead comes from the same list as Idag, in the same order and with the same words. */
+    function todayRows(w, me) {
+        return D.todayList(w, me).map(r => { const j = r.jobId && w.jobs.find(x => x.id === r.jobId); return { r, j, x: j ? D.nextStep(w, j) : r.main }; });
+    }
+    const todayItem = ({ r, j, x }, withGroup = true) => item(j ? j.reg : 'Påminnelse', x.text, [withGroup ? D.BUCKETS[r.bucket] : '', x.detail].filter(Boolean).join(' · ').replace(/\.$/, ''), j?.id || '');
+    function todayAnswer(w, me) {
+        const rows = todayRows(w, me), cars = rows.filter(x => x.j).length, first = rows[0];
+        if (!rows.length) return { text: 'Inget väntar på dig just nu.' };
+        const lead = `${cars ? upper(count(cars, 'bil behöver', 'bilar behöver')) + ' dig' : 'Inga bilar behöver dig'}. Börja med ${first.j ? first.j.reg + ': ' + first.x.text.replace(/^./, c => c.toLowerCase()) : first.x.text}.`;
+        return listAnswer(lead, rows.map(x => todayItem(x)), '');
+    }
+    /* A list of one kind (parts, insurance, problems) also uses the words from Idag. */
+    function concernAnswer(w, me, types, lead, empty, keep = () => true) {
+        const rows = D.todayList(w, me).flatMap(r => { const j = r.jobId && w.jobs.find(x => x.id === r.jobId); return [r.main, ...r.rest].filter(c => types.includes(c.type) && keep(c, j)).slice(0, 1).map(c => ({ r, j, x: c })); });
+        return listAnswer(lead(rows.length), rows.map(x => todayItem(x, false)), empty);
+    }
     const firstKey = (w, list) => { const a = list[0]; const reg = a?.jobId && w.jobs.find(j => j.id === a.jobId)?.reg; return reg || a?.text || ''; };
 
     const HELP = 'Du kan fråga mig med egna ord, till exempel:\n• Vad ska jag ta tag i först?\n• Hur går det med Volvon? eller ABC 123\n• Vad gör Samir imorgon?\n• Vem är ledig på fredag?\n• Vad är planerat den 18 december?\n• Vilka bilar lämnas ut idag?\n• Vad väntar på delar eller försäkring?\n• Har alla bekräftat sina order?\n• Påminn mig att ringa Johan imorgon\nJag kan också öppna Nytt jobb, Lägg till moment och jobbkortet åt dig. Ändringar sparas först när du bekräftar dem.';
+    /* "ringa Jonas" becomes "Ring Jonas", the way a note to yourself is written. */
+    const VERBS = ['ring', 'kolla', 'skick', 'fråg', 'frag', 'bok', 'hämt', 'hamt', 'beställ', 'bestall', 'betal', 'mejl', 'mail', 'följ', 'folj', 'kontroller', 'påminn', 'paminn', 'stäm', 'stam', 'byt', 'tvätt', 'tvatt'];
     const EXAMPLES = ['Vad kräver min uppmärksamhet?', 'Har alla bekräftat sina order?', 'Vem är ledig imorgon?', 'Vilka bilar lämnas ut idag?', 'Vad väntar på delar?', 'Vilka jobb ska faktureras?', 'Vad kan du hjälpa till med?'];
 
     /* The answer to one question. ctx.today lets tests fix the day. */
-    function answer(w, question) {
+    function answer(w, question, ctx = {}) {
         const q = String(question || '').trim(), l = norm(q);
         if (!l) return { text: 'Skriv eller säg en fråga.' };
         const today = D.day(), when = parseDate(l, today), people = findPeople(w, l), jobs = findJobs(w, q), job = jobs.length === 1 ? jobs[0] : null;
-        const date = when?.date || today;
+        const date = when?.date || today, me = ctx.me || D.owner(w)?.id;
 
         if (/^(hej|hallå|halla|tjena|god morgon|morrn|hejsan)\b/.test(l) && words(l).length <= 3)
             return { text: 'Hej! Vad vill du veta? Fråga med egna ord, till exempel ”Vad ska jag ta tag i först?” eller ”Vad gör Samir imorgon?”.' };
@@ -166,9 +188,20 @@
             return { text: HELP };
 
         /* Reminders keep their date and car, so the dialog opens filled in. */
+        /* G13: a question about the reminders lists them; it does not make a new one. */
+        if (has(l, 'paminnelse') && (hasWord(l, 'vilka', 'visa', 'lista', 'mina', 'finns', 'nagra') || has(l, 'har jag', 'har vi')) && !/^(paminn|kom ihag|skapa|lagg in|lagg till|ny )/.test(l)) {
+            const g = D.reminderGroups(w), open = [...g.late, ...g.today, ...g.later];
+            const when = r => `${upper(D.dayText(r.date))}${r.time ? ' ' + r.time : ''}`;
+            return listAnswer(`${upper(count(open.length, 'påminnelse', 'påminnelser'))}${g.late.length ? `, ${g.late.length} ${g.late.length === 1 ? 'är försenad' : 'är försenade'}` : ''}.`, open.map(r => { const j = r.jobId && w.jobs.find(x => x.id === r.jobId); return item(when(r), r.text, [name(w, r.assignee), j ? j.reg : ''].filter(Boolean).join(' · '), j?.id || '', true); }), 'Inga påminnelser just nu.', { buttons: [{ label: 'Öppna Påminnelser', act: 'nav', extra: 'reminders' }] });
+        }
+        /* Reminders keep their date, time and car, so the dialog opens filled in. G12: "kl 9" becomes 09:00, and the customer's name finds the car. */
         if (has(l, 'paminn', 'kom ihag', 'paminnelse', 'glom inte')) {
-            const text = q.replace(/^(snälla |kan du )?(påminn|kom ihåg|skapa en påminnelse|lägg in en påminnelse|glöm inte)( mig)?( om)?( att)?\s*/i, '').replace(/[\s,]+(idag|i dag|imorgon|i morgon|i övermorgon|övermorgon|nästa vecka|(på |nästa )?(mån|tis|ons|tors|fre|lör|sön)dag(en)?|den \d{1,2}(:e|e)?( \p{L}+)?)[.!?]?$/iu, '').trim() || 'Följ upp';
-            return { text: `Jag kan förbereda en påminnelse${when ? (dayText(date).startsWith('på ') ? ' ' : ' till ') + dayText(date) : ''}${job ? ' för ' + carLine(job) : ''}. Kontrollera och spara den.`, suggestion: { text: upper(text), date: when ? date : today, jobId: job?.id || '' } };
+            const tm = fold(q).match(/\b(?:kl\.?|klockan)\s*(\d{1,2})(?:[:.](\d{2}))?\b/), hh = tm && Number(tm[1]), mm = tm ? Number(tm[2] || 0) : 0;
+            const time = tm && hh < 24 && mm < 60 ? clock(hh * 60 + mm) : '';
+            const bare = q.replace(/[\s,]*\b(kl\.?|klockan)\s*\d{1,2}([:.]\d{2})?\b/giu, '');
+            const raw = bare.replace(/^(snälla |kan du )?(påminn|kom ihåg|skapa en påminnelse|lägg in en påminnelse|glöm inte)( mig)?( om)?( att)?\s*/i, '').replace(/[\s,]+(idag|i dag|imorgon|i morgon|i övermorgon|övermorgon|nästa vecka|(på |nästa )?(mån|tis|ons|tors|fre|lör|sön)dag(en)?|den \d{1,2}(:e|e)?( \p{L}+)?)[.!?]?$/iu, '').trim() || 'Följ upp';
+            const text = raw.replace(/^(\p{L}+)a\b/u, (w0, stem) => VERBS.includes(fold(stem)) ? stem : w0).replace(/[.!?]*$/, '.');
+            return { text: `Jag kan förbereda en påminnelse${when ? (dayText(date).startsWith('på ') ? ' ' : ' till ') + dayText(date) : ''}${time ? ' kl ' + time : ''}${job ? ' för ' + carLine(job) : ''}. Kontrollera och spara den.`, suggestion: { text: upper(text), date: when ? date : today, time, jobId: job?.id || '' } };
         }
 
         /* Changes open the usual dialog. Nothing is saved from here. */
@@ -188,6 +221,9 @@
         if (job && has(l, 'ring', 'kontakta', 'telefon', 'mejla', 'maila', 'nummer till', 'kontaktuppgift'))
             return { text: `${job.customer} äger ${carLine(job)}. Kontakt: ${job.contact}.`, buttons: [openJob(job)] };
 
+        /* G17: "markera Mazdan som betald" opens Markera betald for the car that is not paid. */
+        if (job && has(l, 'markera', 'satt', 'registrera', 'har betalat', 'betalade') && has(l, 'betal') && (D.unpaid(job) || D.needsInvoice(job)))
+            return { text: `Jag öppnar Markera betald för ${carLine(job)}. Välj hur ${D.addressee(job.customer)} betalade och spara.`, buttons: [{ label: 'Markera betald', act: 'paid', id: job.id }, openJob(job)], run: { act: 'paid', id: job.id } };
         /* One car. */
         if (job && !people.length) return jobAnswer(w, job);
         if (jobs.length > 1 && !people.length && !when) return { text: `Jag hittade flera bilar: ${jobs.map(carLine).join(', ')}. Vilken menar du?`, buttons: jobs.slice(0, 3).map(openJob) };
@@ -232,20 +268,17 @@
         }
         if (has(l, 'forsakring', 'besked', 'skadearende', 'handlaggare')) {
             if (!w.modules.includes('insurance')) return { text: 'Försäkringshantering är inte påslagen på den här arbetsplatsen.' };
-            const list = D.actions(w).filter(a => a.type === 'insurance');
-            return actionList(w, list, l => `${count(l.length, 'bil väntar', 'bilar väntar')} på försäkringen.`, 'Inget väntar på försäkringen just nu.');
+            return concernAnswer(w, me, ['answer', 'insurance', 'stopped'], n => `${upper(count(n, 'bil väntar', 'bilar väntar'))} på försäkringen.`, 'Inget väntar på försäkringen just nu.', (c, j) => !!j?.case && fold(c.text + ' ' + c.detail).includes(fold(j.case.company)));
         }
         if (has(l, 'forsen', 'sen ', 'sent', 'efter i', 'missat', 'forfall', 'borde vara klar')) {
-            const list = D.actions(w).filter(a => a.date < today);
-            return actionList(w, list, l => `${upper(count(l.length, 'sak är', 'saker är'))} försenade. Först är ${firstKey(w, l)}.`.replace('1 sak är försenade', '1 sak är försenad'), 'Inget är försenat.');
+            const rows = todayRows(w, me).filter(x => x.r.date && x.r.date < today);
+            return listAnswer(`${upper(count(rows.length, 'sak är försenad', 'saker är försenade'))}. Först är ${rows[0]?.j?.reg || rows[0]?.x.text}.`, rows.map(x => todayItem(x)), 'Inget är försenat.');
         }
         if (has(l, 'reservdel', 'delar', 'del ', 'bestall', 'leverantor', 'kommit')) {
-            const list = D.actions(w).filter(a => a.type === 'part');
-            return actionList(w, list, l => `${upper(count(l.length, 'bil väntar', 'bilar väntar'))} på delar.`, 'Inget väntar på delar.');
+            return concernAnswer(w, me, ['part'], n => `${upper(count(n, 'bil väntar', 'bilar väntar'))} på delar.`, 'Inget väntar på delar.');
         }
         if (has(l, 'stopp', 'paus', 'problem', 'hinder', 'fast', 'strul', 'skada')) {
-            const list = D.actions(w).filter(a => a.type === 'problem' || a.type === 'approval');
-            return actionList(w, list, l => `${upper(count(l.length, 'bil har', 'bilar har'))} ett hinder.`, 'Inget är stoppat just nu.');
+            return concernAnswer(w, me, ['stopped', 'problem', 'supplement'], n => `${upper(count(n, 'bil har', 'bilar har'))} ett hinder.`, 'Inget är stoppat just nu.');
         }
         if (has(l, 'vantar', 'vanta')) {
             const list = w.jobs.filter(j => !D.closed(j) && D.displayStatus(w, j).code === 'waiting');
@@ -268,8 +301,7 @@
             return { text: `${m.active} aktiva jobb. ${m.today} ${m.today === 1 ? 'bil lämnas' : 'bilar lämnas'} ut idag. ${m.urgent} saker kräver dig${w.modules.includes('insurance') ? `, ${m.insurance} väntar på försäkringen` : ''} och ${m.invoice} ${m.invoice === 1 ? 'jobb ska' : 'jobb ska'} faktureras.` };
         }
         if (has(l, 'uppmarksam', 'nasta', 'laget', 'idag', 'prioriter', 'viktig', 'forst', 'borja med', 'fokus', 'gora', 'ta tag')) {
-            const list = D.actions(w);
-            return actionList(w, list, l => `${upper(count(l.length, 'sak kräver', 'saker kräver'))} dig. Viktigast är ${firstKey(w, l)}.`, 'Inget kräver dig just nu.');
+            return todayAnswer(w, me);
         }
         return { text: `Det förstod jag inte riktigt. ${HELP}`, unknown: true };
     }

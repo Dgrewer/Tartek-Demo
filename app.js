@@ -363,8 +363,8 @@
     }
     /* V3 Jobb (bild 1): grouped by the same status as in every other view, one row per car. */
     const JOB_GROUPS = ['stopped', 'waiting', 'ready', 'running', 'done'];
-    const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', D.deliversToday], invoice: ['Fakturera', D.needsInvoice] };
-    const isFinal = j => ['closed', 'invoiced'].includes(j.stage) || !!j.paid;
+    const QUICK = { all: ['Alla', () => true], today: ['Lämnas idag', D.deliversToday], invoice: ['Fakturera', D.needsInvoice], unpaid: ['Obetalda', D.unpaid] };
+    const isFinal = j => (['closed', 'invoiced'].includes(j.stage) || !!j.paid) && !D.unpaid(j); /* G1: an unpaid invoice stays in sight until it is paid. */
     /* Finished jobs stay in the list for 30 days. Older ones are found by searching. */
     const finalDay = j => j.invoice?.date || j.delivered || (j.history?.[0]?.at ? D.localDay(j.history[0].at) : j.due);
     const oldFinal = j => isFinal(j) && finalDay(j) < D.day(-30);
@@ -392,14 +392,15 @@
             return `<div class="panel empty jobs-empty"><p><strong>Inga jobb än.</strong></p><p>Lägg till det första jobbet, eller läs in pågående jobb från Excel.</p><div class="btn-row">${btn('Nytt jobb', 'new-job', { class: 'primary', icon: 'plus' })}${btn('Läs in från Excel', 'jobs-import', { icon: 'upload' })}</div></div>`;
         if (!list.length)
             return `<div class="panel empty">Inga jobb matchar.</div>${older}`;
-        const by = code => list.filter(j => !isFinal(j) && D.displayStatus(w(), j)?.code === code);
+        const by = code => list.filter(j => !isFinal(j) && !D.unpaid(j) && D.displayStatus(w(), j)?.code === code);
         const groups = JOB_GROUPS.map(code => [code, by(code)]).filter(([, rows]) => rows.length).map(([code, rows]) => `<section class="job-group" aria-label="${attr(statusOf(code).label)}, ${rows.length}"><h2 class="job-group-head">${statusBadge(statusOf(code))}<span class="count">${rows.length}</span></h2><div class="panel today-list">${rows.map(jobRow).join('')}</div></section>`).join('');
         const fold = (key, title, rows) => rows.length ? foldCard(key, title, rows.length, carNames(rows), `<div class="today-list">${rows.map(jobRow).join('')}</div>`, !!query.trim()) : '';
-        return groups + fold('jobs-draft', 'Utkast', by('draft')) + fold('jobs-closed', 'Avslutade', list.filter(isFinal)) + older;
+        const unpaid = list.filter(D.unpaid), unpaidGroup = unpaid.length ? `<section class="job-group" aria-label="Väntar på betalning, ${unpaid.length}"><h2 class="job-group-head">${statusBadge({ code: 'waiting', icon: 'invoice', label: 'Väntar på betalning' })}<span class="count">${unpaid.length}</span></h2><div class="panel today-list">${unpaid.map(jobRow).join('')}</div></section>` : '';
+        return groups + unpaidGroup + fold('jobs-draft', 'Utkast', by('draft')) + fold('jobs-closed', 'Avslutade', list.filter(isFinal)) + older;
     }
     function jobsView() {
         const all = w().jobs, person = assigneeFilter !== 'all', showPeople = personPicker || person;
-        const chips = Object.entries(QUICK).map(([key, [label, fn]]) => `<button type="button" class="chip${(QUICK[filter] ? filter : 'all') === key ? ' on' : ''}" data-act="job-filter" data-extra="${key}" aria-pressed="${(QUICK[filter] ? filter : 'all') === key}">${label} <span class="count">${all.filter(j => fn(j) && !oldFinal(j)).length}</span></button>`).join('');
+        const chips = Object.entries(QUICK).filter(([key, [, fn]]) => key !== 'unpaid' || filter === key || all.some(j => fn(j))).map(([key, [label, fn]]) => `<button type="button" class="chip${(QUICK[filter] ? filter : 'all') === key ? ' on' : ''}" data-act="job-filter" data-extra="${key}" aria-pressed="${(QUICK[filter] ? filter : 'all') === key}">${label} <span class="count">${all.filter(j => fn(j) && !oldFinal(j)).length}</span></button>`).join('');
         const people = showPeople ? `<div class="chip-row" role="group" aria-label="Visa jobb för en person">${[['all', 'Alla'], ...w().members.map(m => [m.id, m.name])].map(([id, n]) => `<button type="button" class="chip${assigneeFilter === id ? ' on' : ''}" data-act="person-filter" data-extra="${attr(id)}" aria-pressed="${assigneeFilter === id}">${esc(n)}</button>`).join('')}</div>` : '';
         return `<div class="page-head jobs-head"><div><h1>Jobb</h1></div>${btn('Nytt jobb', 'new-job', { class: 'primary head-new', icon: 'plus' })}</div><div class="job-tools"><div class="search-row"><label class="search-wrap">${ic('search')}<input id="job-search" type="search" value="${attr(query)}" placeholder="Bil, regnummer eller kund" aria-label="Sök på bil, regnummer, färg eller kund"></label><button type="button" class="iconbtn person-toggle${person ? ' on' : ''}" data-act="person-picker" aria-expanded="${showPeople}" aria-label="Filtrera på person">${ic('users')}</button></div>${people}<div class="chip-row" role="group" aria-label="Snabbfilter">${chips}</div></div><div id="job-results" class="job-results">${jobRows()}</div>`;
     }
@@ -674,7 +675,7 @@
     const chatButtons = list => list?.length ? `<div class="chat-actions">${list.map(b => btn(b.label, b.act, { id: b.id, tid: b.tid, extra: b.extra, class: 'smallbtn' })).join('')}</div>` : '';
     function assistantView() { const m = D.metrics(w()); return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Din assistent</h1><p>Fråga med egna ord, skriv eller prata. Håll in loggan eller tryck på mikrofonen.</p></div></div><div class="panel chat-surface"><div class="assistant-badge">${ic('spark')} <span><strong>Demoassistent</strong> · svarar från appens data</span>${onIOS() ? '' : btn(speakOn() ? 'Läser upp: på' : 'Läser upp: av', 'speak-toggle', { class: 'smallbtn speak-toggle' })}</div><div class="chat-log" aria-live="polite"><div class="chat-message">Hej ${esc(name(leadId()))}! Du har ${m.active} aktiva jobb, ${m.today} ${m.today === 1 ? 'bil som lämnas' : 'bilar som lämnas'} ut idag och ${m.invoice} jobb att fakturera. Vad behöver du hjälp med?</div>${chat.map((x, i) => `<div class="chat-message ${x.role === 'user' ? 'user' : x.items ? 'has-list' : ''}">${x.role === 'user' ? `<span class="chat-voice">${x.voice ? ic('mic', 'sm') + ' ' : ''}Du</span>` : ''}${x.role === 'user' ? esc(x.text) : chatAnswer(x, i)}</div>`).join('')}${chatSuggestion ? `<div class="chat-message"><strong>Förslag: ${esc(chatSuggestion.text)}</strong><p class="small muted" style="margin:6px 0">Kontrollera och bekräfta innan något sparas.</p>${btn('Granska påminnelse', 'assistant-confirm', { class: 'primary smallbtn', icon: 'check' })} ${btn('Avstå', 'assistant-cancel', { class: 'smallbtn' })}</div>` : ''}</div><div class="chat-chips">${[...A.EXAMPLES.filter(q => w().modules.includes('insurance') || !/försäkring/i.test(q)), 'Påminn mig att följa upp kunden'].map(q => btn(q, 'ask', { extra: q, class: 'smallbtn' })).join('')}</div><form id="chat-form" class="chat-form"><input name="question" placeholder="Skriv en fråga eller påminnelse…" required aria-label="Fråga assistenten" autocomplete="off"><button class="btn mic-btn" type="button" data-act="listen" aria-label="Prata med assistenten">${ic('mic')}</button><button class="btn primary" type="submit" aria-label="Skicka">${ic('arrow')}</button></form></div><div class="notice info" style="max-width:790px">${ic('lock', 'sm')} Assistenten skickar ingen data från appen och fattar inga beslut. Ändringar öppnas i vanliga dialoger och sparas först när du bekräftar. Talet blir text i webbläsarens egen taligenkänning, som kan skicka ljudet till Apple eller Google.</div>`; }
     function ask(q, voice = false) { q = String(q || '').trim(); if (!q)
-        return; chat.push({ role: 'user', text: q, voice }); chatSuggestion = null; const r = A.answer(w(), q); chatSuggestion = r.suggestion || null; chat.push({ role: 'assistant', text: r.text, lead: r.lead, note: r.note, items: r.items, buttons: r.buttons || [] }); if (view !== 'assistant') {
+        return; chat.push({ role: 'user', text: q, voice }); chatSuggestion = null; const r = A.answer(w(), q, { me: leadId() }); chatSuggestion = r.suggestion || null; chat.push({ role: 'assistant', text: r.text, lead: r.lead, note: r.note, items: r.items, buttons: r.buttons || [] }); if (view !== 'assistant') {
         view = 'assistant';
         jobId = '';
     } render(); requestAnimationFrame(() => app.querySelector('.chat-log')?.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); if (voice && speakOn())
@@ -805,7 +806,8 @@
     function runAssistant(x) { try {
         if (x.act === 'new-job') return newJob();
         const j = getJob(x.id), pre = { assignee: x.assignee || '', date: x.date || '' };
-        if (x.act === 'add-task') addTask(j, '', pre);
+        if (x.act === 'paid') paidDialog(j);
+        else if (x.act === 'add-task') addTask(j, '', pre);
         else if (x.act === 'assign') assign(j, getTask(j, x.tid), pre);
     } catch (e) { toast(e.message, true); } }
     const options = (rows, value) => rows.map(([v, n]) => `<option value="${attr(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(n)}</option>`).join('');
