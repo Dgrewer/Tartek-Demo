@@ -669,6 +669,11 @@
         setTimeout(() => runAssistant(r.run), voice ? 700 : 0); }
     /* Speech. The browser turns speech into text, and answers to spoken questions are read aloud. Nothing from the app is sent anywhere. */
     let recog = null, heard = '';
+    /* Every recognition that has been started, until it has ended. Before a new one starts, and when an answer is in, the old ones are
+       stopped. On iPhone a recognition that is left running keeps the microphone, and the next one then hears nothing. */
+    const mics = new Set();
+    const newMic = () => { const r = new SR(); mics.add(r); r.addEventListener?.('end', () => mics.delete(r)); return r; };
+    const stopMics = () => { for (const r of mics) { try { r.abort(); } catch { /* already stopped */ } } mics.clear(); };
     const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
     function speak(text) { const synth = globalThis.speechSynthesis; if (!synth || !globalThis.SpeechSynthesisUtterance) return; synth.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/•/g, '').replace(/·/g, ',')); u.lang = 'sv-SE'; const v = synth.getVoices().find(x => /^sv/i.test(x.lang)); if (v) u.voice = v; synth.speak(u); }
     /* iPhone visar bara tangentbordet när fältet markeras direkt i en fingerhändelse. Testet på iPhone visade att det fungerar när fältet markeras i touchend, men inte i tidtagare, pointerup eller click. Därför öppnas frågerutan först när fingret släpps. */
@@ -696,12 +701,12 @@
     function tryTalk() {
         const tip = document.querySelector('#modal p.muted'), button = document.querySelector('#modal [data-act=try-talk]'), field = document.querySelector('#modal input[name=q]');
         if (!button || recog) return;
-        const r = new SR(); recog = r; let got = '';
+        stopMics(); const r = newMic(); recog = r; let got = '';
         r.lang = 'sv-SE'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
         button.disabled = true; if (tip) tip.textContent = 'Säg din fråga nu …';
         const give = () => { button.remove(); document.querySelector('#modal .dialog-foot .foot-gap')?.remove(); };
         r.onresult = e => { got = [...e.results].map(x => x[0].transcript).join(' '); if (field) field.value = got;
-            if ([...e.results].every(x => x.isFinal) && got.trim()) { recog = null; setTalkTrial('ok'); closeModal(); toast('Tal fungerar. Håll in loggan eller menyraden, så lyssnar appen direkt.'); ask(got.trim(), true); } };
+            if ([...e.results].every(x => x.isFinal) && got.trim()) { recog = null; stopMics(); setTalkTrial('ok'); closeModal(); toast('Tal fungerar. Håll in loggan eller menyraden, så lyssnar appen direkt.'); ask(got.trim(), true); } };
         r.onerror = e => { if (recog !== r) return; recog = null;
             if (e.error === 'no-speech' || e.error === 'aborted') { button.disabled = false; if (tip) tip.textContent = 'Jag hörde inget. Tryck på Prova tal och försök igen.'; return; }
             setTalkTrial('no'); give(); if (tip) tip.textContent = 'Tal i appen fungerar inte i hemskärmsappen på den här telefonen. Tryck på mikrofonen på tangentbordet och tala i stället, och tryck sedan på Fråga.'; };
@@ -713,15 +718,15 @@
         globalThis.speechSynthesis?.cancel();
         /* Held: the question window opens at once while the finger is still down. The keyboard (with its microphone) comes when the finger lets go, which is the only moment iPhone allows it. */
         if (needsKeyboard()) { if (fromHold) { armedAsk = true; openAsk(false); } else openAsk(); return; }
-        recog?.abort();
+        recog?.abort(); stopMics();
         heard = '';
         holdListen = fromHold;
-        const r = new SR();
+        const r = newMic();
         recog = r;
         r.lang = 'sv-SE'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
-        showModal('Jag lyssnar', `<div class="listen"><button type="button" class="listen-pulse" data-act="listen-again" aria-label="Lyssna igen">${ic('mic')}</button><p class="listen-text" aria-live="polite">Säg din fråga, till exempel ”Vad gör Samir imorgon?”</p></div>`, () => { const text = heard.trim(); recog?.stop(); recog = null; if (!text) { setTimeout(listen); return; } setTimeout(() => ask(text, true)); }, 'Klar', { cls: 'listen-form' });
+        showModal('Jag lyssnar', `<div class="listen"><button type="button" class="listen-pulse" data-act="listen-again" aria-label="Lyssna igen">${ic('mic')}</button><p class="listen-text" aria-live="polite">Säg din fråga, till exempel ”Vad gör Samir imorgon?”</p></div>`, () => { const text = heard.trim(); recog?.stop(); recog = null; stopMics(); if (!text) { setTimeout(listen); return; } setTimeout(() => ask(text, true)); }, 'Klar', { cls: 'listen-form' });
         const out = () => document.querySelector('.listen-text');
-        r.onresult = e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); recog = null; closeModal(); ask(text, true); } };
+        r.onresult = e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); recog = null; stopMics(); closeModal(); ask(text, true); } };
         r.onerror = e => { if (recog !== r) return; recog = null; if (iosHome() && /not-allowed/.test(e.error)) setTalkTrial(''); /* talet slutade fungera: tillbaka till tangentbordet nästa gång */ const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan (på iPhone: Inställningar, Safari, Mikrofon) eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg && out()) { out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } };
         r.onend = () => { if (recog === r) { recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) { out().textContent = 'Jag hörde inget. Tryck på mikrofonen och försök igen.'; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } } };
         try { r.start(); } catch (e) { recog = null; toast('Taligenkänningen kunde inte starta.', true); }
@@ -1866,7 +1871,7 @@
     finally {
         submit.disabled = false;
     } });
-    modal.addEventListener('close', () => { if (recog) { recog.abort(); recog = null; } modalHandler = null; modalLocked = false;
+    modal.addEventListener('close', () => { if (recog) { recog.abort(); recog = null; } stopMics(); modalHandler = null; modalLocked = false;
         /* Closed with a button or Esc: take the window's place in the history away too. */
         if (closeFromPop)
             closeFromPop = false;
