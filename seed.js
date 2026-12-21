@@ -3,6 +3,7 @@
     const D = root.TarTekDomain || (typeof require === 'function' ? require('./domain.js') : null);
     function seed() {
         const w = D.createWorkspace('Sydkustens bilskadeverkstad', 'Tarek', ['mechanic', 'body', 'paint', 'insurance']);
+        w.settings.payDays = 14; /* The demo workshop gives 14 days, so the payment question is seen. New workspaces get 30. */
         w.id = 'demo-bodyshop';
         w.members = [{ id: 'owner-a', name: 'Tarek', role: 'admin', owner: true }, { id: 'a-ahmed', name: 'Ahmed', role: 'employee' }, { id: 'a-samir', name: 'Samir', role: 'employee' }, { id: 'a-lina', name: 'Lina', role: 'employee' }, { id: 'a-omar', name: 'Omar', role: 'employee' }];
         w.contact = 'Exempelverkstad · Lund';

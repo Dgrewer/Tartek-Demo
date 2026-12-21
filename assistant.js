@@ -228,6 +228,15 @@
         if (job && !people.length) return jobAnswer(w, job);
         if (jobs.length > 1 && !people.length && !when) return { text: `Jag hittade flera bilar: ${jobs.map(carLine).join(', ')}. Vilken menar du?`, buttons: jobs.slice(0, 3).map(openJob) };
 
+        /* G14: what has been paid. "This week" is Monday until today; without a period, the last 7 days. */
+        if (!job && has(l, 'fatt betalt', 'betalt for', 'betalningar', 'inbetal', 'har betalat', 'betalda', 'blivit betal', 'kommit in') && !has(l, 'inte', 'obetal', 'ej betal')) {
+            const week = !!when?.week || has(l, 'veckan'), monday = addDays(today, -((weekday(today) + 6) % 7));
+            const from = week ? monday : when && !when.now ? date : addDays(today, -6), to = week ? today : when && !when.now ? date : today;
+            const list = w.jobs.filter(j => j.paid && j.paid.date >= from && j.paid.date <= to).sort((a, b) => b.paid.date.localeCompare(a.paid.date));
+            const span = week ? 'den här veckan' : when && !when.now ? dayText(date) : 'de senaste 7 dagarna', open = w.jobs.filter(D.unpaid).length;
+            const note = open ? `${upper(count(open, 'faktura', 'fakturor'))} är fortfarande inte betald${open === 1 ? '' : 'a'}.` : 'Alla skickade fakturor är betalda.';
+            return { ...listAnswer(`${upper(count(list.length, 'jobb', 'jobb'))} är betal${list.length === 1 ? 't' : 'da'} ${span}.`, list.map(j => item(j.reg, j.car, `${D.paidText(j)} · ${j.customer}`, j.id)), `Inget är markerat som betalt ${span}. ${note}`), note: list.length ? note : undefined, buttons: open ? [{ label: 'Vilka har inte betalat?', act: 'ask', extra: 'Vilka har inte betalat?' }] : undefined };
+        }
         /* Time and people. */
         if (has(l, 'ledig', 'ledigt', 'tid over', 'luft', 'kapacitet', 'vem kan ta', 'vem hinner', 'hinner', 'utrymme'))
             return freeOn(w, date, people);

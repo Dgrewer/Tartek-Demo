@@ -936,3 +936,5 @@ dialog.alarm-dialog .dialog-head h2 { color: #fff; }
 /* G7: bilen i Ny påminnelse */
 .car-fixed{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:4px 14px;border:1px solid var(--line);border-radius:12px;background:#fff}
 .car-fixed[hidden],.car-pick[hidden]{display:none}
+/* G9: dag som knappar, kalendern bara vid Välj dag */
+.day-field input[type=date]{margin-top:10px}.day-field input[hidden],.time-note[hidden]{display:none}
