@@ -882,3 +882,5 @@ button.chat-item:hover { background: #f5f8f7; }
 .chat-log .chat-message:not(.user) .btn { background: #fff; color: var(--ink); border-color: #fff; }
 .chat-log .chat-message:not(.user) .btn.primary { background: var(--nav); color: #fff; border-color: var(--nav); }
 .chat-log .chat-message:not(.user) button.chat-item:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+/* Dina egna frågor i ljusblått. */
+.chat-log .chat-message.user { background: #d6e8f1; border-color: #b9d6e4; color: var(--ink); }
