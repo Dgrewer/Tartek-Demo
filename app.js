@@ -322,7 +322,7 @@
     function logoTip() {
         if (tipSeen || role !== 'admin' || showComponents)
             return '';
-        return `<aside class="logo-tip" aria-label="Tips">${ic('spark')}<p><strong>Fråga din assistent.</strong> Tryck på loggan. Håll in den för att prata.</p><button type="button" class="iconbtn" data-act="tip-close" aria-label="Stäng tipset">${ic('close')}</button></aside>`;
+        return `<aside class="logo-tip" aria-label="Tips">${ic('spark')}<p><strong>Fråga din assistent.</strong> ${smallScreen() ? 'Tryck på loggan. Håll in loggan eller menyraden längst ned för att prata.' : 'Tryck på loggan. Håll in den för att prata.'}</p><button type="button" class="iconbtn" data-act="tip-close" aria-label="Stäng tipset">${ic('close')}</button></aside>`;
     }
     function todayView() {
         const me = actor().id, rows = D.todayList(w(), me), first = rows[0], rest = rows.slice(1), cars = rows.filter(r => r.jobId).length, mobile = smallScreen();
@@ -683,12 +683,18 @@
         r.onend = () => { if (recog === r) { recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) { out().textContent = 'Jag hörde inget. Försök igen.'; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } } };
         try { r.start(); } catch (e) { recog = null; toast('Taligenkänningen kunde inte starta.', true); }
     }
-    /* Hold the logo to talk. A short tap opens the assistant. */
+    /* Hold the logo, or anywhere on the menu row at the bottom of the phone, to talk. A short tap does what it always does.
+       While the menu row is held it turns peach until the finger lets go. */
+    const HOLD = '.brand-btn, .bottom-nav';
     let pressTimer = 0, longPressed = false, noSelectUntil = 0;
-    app.addEventListener('pointerdown', e => { const b = e.target.closest('.brand-btn'); if (!b) return; longPressed = false; noSelectUntil = Date.now() + 1500; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; navigator.vibrate?.(15); listen(true); }, 450); });
+    /* The listening window opens while the finger is still down. The dimmed backdrop leaves the held row clear, so the peach shows until release. */
+    const holdRow = on => { const row = document.querySelector('.bottom-nav'); if (!row || (!on && !row.classList.contains('holding'))) return; row.classList.toggle('holding', on); modal.style.setProperty('--hold-h', on ? row.offsetHeight + 'px' : '0px'); modal.classList.toggle('row-held', on); };
+    app.addEventListener('pointerdown', e => { const b = e.target.closest(HOLD); if (!b || (b.matches('.bottom-nav') && role !== 'admin')) return; longPressed = false; noSelectUntil = Date.now() + 1500; clearTimeout(pressTimer); pressTimer = setTimeout(() => { longPressed = true; noSelectUntil = Date.now() + 3000; if (b.matches('.bottom-nav')) holdRow(true); navigator.vibrate?.(15); listen(true); }, 450); });
     for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
         app.addEventListener(type, () => clearTimeout(pressTimer));
-    app.addEventListener('contextmenu', e => { if (e.target.closest('.brand-btn')) e.preventDefault(); });
+    for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel'])
+        document.addEventListener(type, () => holdRow(false), true);
+    app.addEventListener('contextmenu', e => { if (e.target.closest(HOLD)) e.preventDefault(); });
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { if (Date.now() < noSelectUntil) e.preventDefault(); }, true);
     /* Fingret släpps: öppna frågerutan och markera fältet i samma fingerhändelse. */
@@ -697,7 +703,7 @@
     document.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') release(e); }, true);
     for (const type of ['touchcancel', 'pointercancel']) document.addEventListener(type, () => { armedAsk = false; }, true);
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (Date.now() < noSelectUntil) setTimeout(() => getSelection()?.removeAllRanges(), 0); }, true);
-    document.addEventListener('click', e => { if (longPressed && e.target.closest('.brand-btn')) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    document.addEventListener('click', e => { if (longPressed && e.target.closest(HOLD)) { longPressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
     document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand-btn, [data-act=listen]')) globalThis.speechSynthesis?.cancel(); }, true);
     /* A change the assistant suggests opens the usual dialog, filled in where it could tell what you meant. */
     function runAssistant(x) { try {

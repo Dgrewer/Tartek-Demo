@@ -839,3 +839,9 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 .logo-tip > .icon { flex-shrink: 0; margin-top: 2px; color: #13303d; }
 .logo-tip p { flex: 1; margin: 0; font-size: 1rem; line-height: 1.45; }
 .logo-tip .iconbtn { flex-shrink: 0; margin: -6px 0; }
+/* Holding the menu row to talk: the whole row turns peach until the finger lets go. No text selection or callout under the finger. */
+.bottom-nav, .bottom-nav * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.bottom-nav button { touch-action: manipulation; }
+.bottom-nav.holding { background: #ffb066; border-top-color: #ffb066; }
+.bottom-nav.holding button, .bottom-nav.holding button.active { background: transparent; color: #13303d; }
+#modal.row-held::backdrop { background: linear-gradient(to bottom, #10242e80 calc(100% - var(--hold-h, 0px)), transparent calc(100% - var(--hold-h, 0px))); backdrop-filter: none; }
