@@ -948,3 +948,23 @@ dialog.alarm-dialog .dialog-head h2 { color: #fff; }
 .hold-tip, .hold-done { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; color: var(--muted); }
 .hold-tip .icon, .hold-done .icon { flex-shrink: 0; margin-top: 3px; }
 .hold-done { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--green-bg); color: var(--green); }
+/* K2: clashes in Planering, in the planning window and on the employee's card. */
+.plan-block.clash { box-shadow: inset 0 0 0 3px var(--red); }
+.plan-clash-icon { color: var(--red); }
+.plan-line.tone-clash { color: var(--red); }
+.plan-line-icon.clash { background: var(--red-bg); color: var(--red); }
+.clash-note { background: var(--red-bg); color: var(--red); }
+.clash-note[hidden] { display: none; }
+.plan-ends { margin: 10px 0 0; }
+.worker-clash { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; color: var(--red); font-weight: 600; }
+.worker-clash .icon { flex-shrink: 0; margin-top: 3px; }
+/* K3: Planera moment as a list to tap in. */
+.pick-group + .pick-group { margin-top: 18px; }
+.pick-group h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
+.pick-list { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.pick-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 12px; background: white; color: var(--ink); text-align: left; border-top: 1px solid var(--line); }
+.pick-row:first-child { border-top: 0; }
+.pick-row:hover { background: #f6f8f6; }
+.pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pick-text span { color: var(--muted); }
+.pick-row > .icon:last-child { color: var(--muted); }
