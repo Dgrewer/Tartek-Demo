@@ -851,3 +851,10 @@ dialog:has(.listen), dialog:has(.listen) *, dialog:has(.ask-form) .dialog-head, 
 dialog:has(.ask-form) .dialog-foot { flex-wrap: nowrap; }
 dialog:has(.ask-form) .dialog-foot .btn { white-space: nowrap; flex-shrink: 0; }
 dialog:has(.ask-form) .dialog-foot .foot-gap { min-width: 0; }
+/* Mikrofonen i Jag lyssnar är en knapp: tryck för att lyssna igen. */
+button.listen-pulse { border: 0; padding: 0; cursor: pointer; }
+/* Chatten med assistenten: större text, assistentens svar i vita bubblor på beige botten, dina frågor i petrolblått. */
+.chat-log { background: var(--paper); }
+.chat-log .chat-message { font-size: 1.125rem; line-height: 1.5; background: #fff; border: 1px solid var(--line); color: var(--ink); }
+.chat-log .chat-message.user { background: var(--blue); border-color: var(--blue); color: #fff; }
+.chat-log .chat-actions .btn { background: var(--paper); }

@@ -660,7 +660,8 @@
     const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
     function speak(text) { const synth = globalThis.speechSynthesis; if (!synth || !globalThis.SpeechSynthesisUtterance) return; synth.cancel(); const u = new SpeechSynthesisUtterance(text.replace(/•/g, '').replace(/·/g, ',')); u.lang = 'sv-SE'; const v = synth.getVoices().find(x => /^sv/i.test(x.lang)); if (v) u.voice = v; synth.speak(u); }
     /* iPhone visar bara tangentbordet när fältet markeras direkt i en fingerhändelse. Testet på iPhone visade att det fungerar när fältet markeras i touchend, men inte i tidtagare, pointerup eller click. Därför öppnas frågerutan först när fingret släpps. */
-    let armedAsk = false;
+    let armedAsk = false, holdListen = false;
+    const onIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const iosHome = () => (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
     /* Prova tal: the iPhone home-screen app tries the app's own speech once. 'ok' means long-press talks directly from then on; 'no' hides the button for good. */
     const TALK_KEY = 'tartek-tal-hemskarm';
@@ -702,14 +703,15 @@
         if (needsKeyboard()) { if (fromHold) { armedAsk = true; openAsk(false); } else openAsk(); return; }
         recog?.abort();
         heard = '';
+        holdListen = fromHold;
         const r = new SR();
         recog = r;
         r.lang = 'sv-SE'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
-        showModal('Jag lyssnar', `<div class="listen"><span class="listen-pulse" aria-hidden="true">${ic('mic')}</span><p class="listen-text" aria-live="polite">Säg din fråga, till exempel ”Vad gör Samir imorgon?”</p></div>`, () => { const text = heard.trim(); recog?.stop(); recog = null; if (!text) { setTimeout(listen); return; } setTimeout(() => ask(text, true)); }, 'Klar', { cls: 'listen-form' });
+        showModal('Jag lyssnar', `<div class="listen"><button type="button" class="listen-pulse" data-act="listen-again" aria-label="Lyssna igen">${ic('mic')}</button><p class="listen-text" aria-live="polite">Säg din fråga, till exempel ”Vad gör Samir imorgon?”</p></div>`, () => { const text = heard.trim(); recog?.stop(); recog = null; if (!text) { setTimeout(listen); return; } setTimeout(() => ask(text, true)); }, 'Klar', { cls: 'listen-form' });
         const out = () => document.querySelector('.listen-text');
         r.onresult = e => { heard = [...e.results].map(x => x[0].transcript).join(' '); if (out()) out().textContent = heard; if ([...e.results].every(x => x.isFinal) && heard.trim()) { const text = heard.trim(); recog = null; closeModal(); ask(text, true); } };
         r.onerror = e => { if (recog !== r) return; recog = null; if (iosHome() && /not-allowed/.test(e.error)) setTalkTrial(''); /* talet slutade fungera: tillbaka till tangentbordet nästa gång */ const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Appen fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan (på iPhone: Inställningar, Safari, Mikrofon) eller använd mikrofonen på tangentbordet.' : e.error === 'no-speech' ? 'Jag hörde inget. Försök igen.' : e.error === 'aborted' ? '' : 'Taligenkänningen fungerade inte. Försök igen eller skriv frågan.'; if (msg && out()) { out().textContent = msg; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } };
-        r.onend = () => { if (recog === r) { recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) { out().textContent = 'Jag hörde inget. Försök igen.'; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } } };
+        r.onend = () => { if (recog === r) { recog = null; if (!heard.trim() && out() && !/Försök|Tillåt/.test(out().textContent)) { out().textContent = 'Jag hörde inget. Tryck på mikrofonen och försök igen.'; const ok = document.querySelector('#dialog-form button[type=submit]'); if (ok) ok.textContent = 'Försök igen'; } } };
         try { r.start(); } catch (e) { recog = null; toast('Taligenkänningen kunde inte starta.', true); }
     }
     /* Hold the logo, or anywhere on the menu row at the bottom of the phone, to talk. A short tap does what it always does.
@@ -744,6 +746,12 @@
     /* Fingret ligger kvar på skärmen när lyssningsrutan öppnas. Utan detta markerar iPhone texten under fingret och visar Kopiera och Slå upp. */
     document.addEventListener('selectstart', e => { const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement; if (Date.now() < noSelectUntil || el?.closest?.(HOLD)) e.preventDefault(); }, true);
     /* Fingret släpps: öppna frågerutan och markera fältet i samma fingerhändelse. */
+    /* iPhone lets the microphone start only inside a finger event. Listening that began while the finger was held may hear nothing,
+       so when the finger lifts and nothing has been heard yet, listening starts again within that finger-up. */
+    const relisten = e => { if (!holdListen) return; holdListen = false; if (onIOS() && recog && !heard.trim() && modal.open && document.querySelector('#modal .listen')) { e?.cancelable && e.preventDefault(); listen(); } };
+    document.addEventListener('touchend', relisten, { capture: true, passive: false });
+    for (const type of ['touchcancel', 'pointercancel']) document.addEventListener(type, () => { holdListen = false; }, true);
+    modal.addEventListener('click', e => { if (e.target.closest('[data-act=listen-again]')) { e.preventDefault(); e.stopPropagation(); listen(); } }, true);
     const release = e => { if (!armedAsk) return; armedAsk = false; e?.cancelable && e.preventDefault(); /* utan detta flyttar efterföljande musfingerhändelser markeringen till rutan */ const field = modal.open && document.querySelector('#modal input[name=q]'); if (field) { field.focus(); const tip = document.querySelector('#modal p.muted'); if (tip) tip.textContent = tip.textContent.replace('Släpp, så kommer tangentbordet. ', ''); return; } openAsk(); };
     document.addEventListener('touchend', release, { capture: true, passive: false });
     document.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') release(e); }, true);
