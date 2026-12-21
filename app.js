@@ -295,10 +295,13 @@
         return row.bucket === 3 ? 'Idag' : row.bucket === 4 ? 'Imorgon' : capital(weekday(x.date)) + ' ' + shortDate(x.date);
     }
     /* The date to the right of a car is always its delivery day, the same in Idag and Jobb. */
+    /* G3: "nr 1187", not "Faktura 1187" after the word Fakturerad. */
+    const invoiceNo = j => { const ref = String(j.invoice?.ref || '').trim().replace(/^(faktura|fakturanr|fakturanummer|nr)\.?\s*/i, ''); return ref ? ', nr ' + ref : ''; };
     function dueChip(j, long = false) {
         const d = D.deliveryDay(j), late = D.deliveryLate(j), out = ['delivered', 'invoiced'].includes(j.stage);
         /* F20: in Börja här the day says what it is about: Lämnas ut idag. */
-        const text = !long ? D.dayText(d) : (out ? 'Utlämnad ' : late ? 'Skulle lämnats ut ' : 'Lämnas ut ') + D.relDay(d);
+        /* G2: a car that has left shows when it left, so the pill is not read as a deadline. */
+        const text = !long ? (out ? 'Utlämnad ' + shortDate(d) : D.dayText(d)) : (out ? 'Utlämnad ' : late ? 'Skulle lämnats ut ' : 'Lämnas ut ') + D.relDay(d);
         return `<span class="date-pill${late ? ' late' : ''}" title="${attr((out ? 'Utlämnad ' : 'Lämnas ut ') + shortDate(d))}">${esc(text)}</span>`;
     }
     /* F28: a step that should have been done says when. */
@@ -430,7 +433,7 @@
             return box('next', 'Skicka fakturan', `Bilen lämnades ut ${dayMonth(j.delivered || D.day())}.`, btn('Markera fakturerad', 'invoice', { id: j.id, class: 'primary', icon: 'check' }), btn('Betald på plats', 'paid', { id: j.id }));
         if (D.unpaid(j)) {
             const ask = D.payAskDay(j) <= D.day();
-            return box('next', ask ? 'Fråga om betalningen' : 'Väntar på betalning', `Fakturerad ${dayMonth(j.invoice?.date || D.day())}${j.invoice?.ref ? ', ' + j.invoice.ref : ''}.${ask ? ' Ingen betalning registrerad.' : ''}`, btn('Markera betald', 'paid', { id: j.id, class: 'primary', icon: 'check' }), ask ? callCustomer : '');
+            return box('next', ask ? 'Fråga om betalningen' : 'Väntar på betalning', `Fakturerad ${dayMonth(j.invoice?.date || D.day())}${invoiceNo(j)}.${ask ? ' Ingen betalning registrerad.' : ''}`, btn('Markera betald', 'paid', { id: j.id, class: 'primary', icon: 'check' }), ask ? callCustomer : '');
         }
         const h = D.jobHinder(w(), j);
         if (!h) {
@@ -516,8 +519,10 @@
         }
         const p = j.price, risk = D.priceRisk(j), hasPrice = p.base || p.forecast || j.labor || j.material;
         const priceRows = [['Prisform', PRICE_FORM[p.form]], ['Pris', p.base ? money(p.base) : ''], ['Prognos', p.forecast ? money(p.forecast) : ''], ['Arbete', j.labor ? money(j.labor) : ''], ['Material', j.material ? money(j.material) : ''], ['Villkor', p.terms]].filter(([, v]) => v);
-        const invoiceText = j.paid ? (j.stage === 'invoiced' ? 'Fakturerad, ' + (j.invoice?.ref || '') + '. ' : '') + D.paidText(j) : j.stage === 'invoiced' ? 'Fakturerad, ' + (j.invoice?.ref || '') + '. Inte betald' : j.stage === 'delivered' ? 'Fakturan är inte skickad' : '';
-        const priceSummary = hasPrice ? `${PRICE_FORM[p.form]} ${money(p.base || p.forecast)}${risk ? '. ' + (risk.level === 'high' ? 'Över gränsen' : 'Nära gränsen') : ''}` : 'Inget pris inlagt';
+        const invoiced = j.stage === 'invoiced' ? `Fakturerad ${dayMonth(j.invoice?.date || D.day())}${invoiceNo(j)}` : '';
+        const invoiceText = j.paid ? (invoiced ? invoiced + '. ' : '') + D.paidText(j) : invoiced ? invoiced + '. Inte betald' : j.stage === 'delivered' ? 'Fakturan är inte skickad' : '';
+        /* G3: no "0 kr". Without a price, the work and material that are entered, or nothing. */
+        const sum = (j.labor || 0) + (j.material || 0), priceSummary = (p.base || p.forecast) ? `${PRICE_FORM[p.form]} ${money(p.base || p.forecast)}${risk ? '. ' + (risk.level === 'high' ? 'Över gränsen' : 'Nära gränsen') : ''}` : sum ? `Arbete och material ${money(sum)}` : 'Inget pris inlagt';
         rows.push(infoRow(k('price'), 'Pris och faktura', invoiceText ? `${priceSummary}. ${invoiceText}` : priceSummary, `${hasPrice ? detailList(priceRows) : '<p class="why">Inget pris inlagt.</p>'}${invoiceText ? `<p class="invoice-state">${esc(invoiceText)}.</p>` : ''}${risk ? `<p class="why">${esc(risk.text)} Gräns ${money(risk.limit)}.</p>` : ''}${rowActions(open ? btn(hasPrice ? 'Ändra priset' : 'Lägg in pris', 'price', { id: j.id, icon: 'edit' }) : '', D.needsInvoice(j) ? btn('Markera fakturerad', 'invoice', { id: j.id, icon: 'check' }) : '', ['delivered', 'invoiced'].includes(j.stage) && !j.paid ? btn('Markera betald', 'paid', { id: j.id, icon: 'check' }) : '')}`));
         rows.push(infoRow(k('photo'), 'Foton', j.photos.length ? `${j.photos.length} ${j.photos.length === 1 ? 'foto' : 'foton'}` : 'Inga än', `${photoGrid(j)}${open ? rowActions(btn('Lägg till foto', 'photo', { id: j.id, icon: 'photo' }), btn('Ny skada? Stoppa och fota', 'report', { id: j.id, icon: 'warning' })) : ''}`));
         rows.push(infoRow(k('parts'), 'Reservdelar', j.parts.length ? j.parts.map(x => `${x.name}, ${PART_STATUS[x.status] || x.status}`).join('. ') : 'Inga', `${j.parts.length ? j.parts.map(x => `<div class="setting-row"><div><strong>${esc(x.name)}</strong><div class="why">${esc(upperFirst(PART_STATUS[x.status] || x.status))}</div></div>${open && x.status !== 'received' ? btn('Delen har kommit', 'part-received', { id: j.id, extra: x.id, icon: 'check' }) : ''}</div>`).join('') : '<p class="why">Inga reservdelar registrerade.</p>'}${open && activeTasks(j).length ? rowActions(btn('Lägg till del', 'part', { id: j.id, icon: 'plus' })) : ''}`));
@@ -673,7 +678,9 @@
         return `<p class="chat-lead">${esc(x.lead)}</p>${x.note ? `<p class="chat-note">${esc(x.note)}</p>` : ''}<ul class="chat-items${col ? ' col' : ''}"${col ? ` style="--kw:${kw}ch"` : ''}>${rows}</ul>${more}${chatButtons(x.buttons)}`;
     }
     const chatButtons = list => list?.length ? `<div class="chat-actions">${list.map(b => btn(b.label, b.act, { id: b.id, tid: b.tid, extra: b.extra, class: 'smallbtn' })).join('')}</div>` : '';
-    function assistantView() { const m = D.metrics(w()); return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Din assistent</h1><p>Fråga med egna ord, skriv eller prata. Håll in loggan eller tryck på mikrofonen.</p></div></div><div class="panel chat-surface"><div class="assistant-badge">${ic('spark')} <span><strong>Demoassistent</strong> · svarar från appens data</span>${onIOS() ? '' : btn(speakOn() ? 'Läser upp: på' : 'Läser upp: av', 'speak-toggle', { class: 'smallbtn speak-toggle' })}</div><div class="chat-log" aria-live="polite"><div class="chat-message">Hej ${esc(name(leadId()))}! Du har ${m.active} aktiva jobb, ${m.today} ${m.today === 1 ? 'bil som lämnas' : 'bilar som lämnas'} ut idag och ${m.invoice} jobb att fakturera. Vad behöver du hjälp med?</div>${chat.map((x, i) => `<div class="chat-message ${x.role === 'user' ? 'user' : x.items ? 'has-list' : ''}">${x.role === 'user' ? `<span class="chat-voice">${x.voice ? ic('mic', 'sm') + ' ' : ''}Du</span>` : ''}${x.role === 'user' ? esc(x.text) : chatAnswer(x, i)}</div>`).join('')}${chatSuggestion ? `<div class="chat-message"><strong>Förslag: ${esc(chatSuggestion.text)}</strong><p class="small muted" style="margin:6px 0">Kontrollera och bekräfta innan något sparas.</p>${btn('Granska påminnelse', 'assistant-confirm', { class: 'primary smallbtn', icon: 'check' })} ${btn('Avstå', 'assistant-cancel', { class: 'smallbtn' })}</div>` : ''}</div><div class="chat-chips">${[...A.EXAMPLES.filter(q => w().modules.includes('insurance') || !/försäkring/i.test(q)), 'Påminn mig att följa upp kunden'].map(q => btn(q, 'ask', { extra: q, class: 'smallbtn' })).join('')}</div><form id="chat-form" class="chat-form"><input name="question" placeholder="Skriv en fråga eller påminnelse…" required aria-label="Fråga assistenten" autocomplete="off"><button class="btn mic-btn" type="button" data-act="listen" aria-label="Prata med assistenten">${ic('mic')}</button><button class="btn primary" type="submit" aria-label="Skicka">${ic('arrow')}</button></form></div><div class="notice info" style="max-width:790px">${ic('lock', 'sm')} Assistenten skickar ingen data från appen och fattar inga beslut. Ändringar öppnas i vanliga dialoger och sparas först när du bekräftar. Talet blir text i webbläsarens egen taligenkänning, som kan skicka ljudet till Apple eller Google.</div>`; }
+    /* G15: the greeting names what needs the lead, money included. */
+    const greeting = m => { const parts = [`${m.active} aktiva jobb`, m.today ? `${m.today} ${m.today === 1 ? 'bil som lämnas' : 'bilar som lämnas'} ut idag` : '', m.invoice ? `${m.invoice} ${m.invoice === 1 ? 'jobb' : 'jobb'} att fakturera` : '', m.unpaid ? `${m.unpaid} ${m.unpaid === 1 ? 'faktura' : 'fakturor'} som inte är betald${m.unpaid === 1 ? '' : 'a'}` : ''].filter(Boolean); return `Hej ${esc(name(leadId()))}! Du har ${listText(parts)}.`; };
+    function assistantView() { const m = D.metrics(w()); return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Din assistent</h1><p>${onIOS() ? 'Fråga med egna ord. Skriv, eller tryck på mikrofonen på tangentbordet och säg frågan.' : 'Fråga med egna ord, skriv eller prata. Håll in loggan eller tryck på mikrofonen.'}</p></div></div><div class="panel chat-surface"><div class="assistant-badge">${ic('spark')} <span><strong>Demoassistent</strong> · svarar från appens data</span>${onIOS() ? '' : btn(speakOn() ? 'Läser upp: på' : 'Läser upp: av', 'speak-toggle', { class: 'smallbtn speak-toggle' })}</div><div class="chat-log" aria-live="polite"><div class="chat-message">Hej ${esc(name(leadId()))}! ${greeting(m)} Vad behöver du hjälp med?</div>${chat.map((x, i) => `<div class="chat-message ${x.role === 'user' ? 'user' : x.items ? 'has-list' : ''}">${x.role === 'user' ? `<span class="chat-voice">${x.voice ? ic('mic', 'sm') + ' ' : ''}Du</span>` : ''}${x.role === 'user' ? esc(x.text) : chatAnswer(x, i)}</div>`).join('')}${chatSuggestion ? `<div class="chat-message"><strong>Förslag: ${esc(chatSuggestion.text)}</strong><p class="small muted" style="margin:6px 0">Kontrollera och bekräfta innan något sparas.</p>${btn('Granska påminnelse', 'assistant-confirm', { class: 'primary smallbtn', icon: 'check' })} ${btn('Avstå', 'assistant-cancel', { class: 'smallbtn' })}</div>` : ''}</div><div class="chat-chips">${A.suggestions(w(), leadId()).map(q => btn(q, 'ask', { extra: q, class: 'smallbtn' })).join('')}</div><form id="chat-form" class="chat-form"><input name="question" placeholder="Skriv en fråga eller påminnelse…" required aria-label="Fråga assistenten" autocomplete="off">${onIOS() ? '' : `<button class="btn mic-btn" type="button" data-act="listen" aria-label="Prata med assistenten">${ic('mic')}</button>`}<button class="btn primary" type="submit" aria-label="Skicka">${ic('arrow')}</button></form></div><div class="notice info" style="max-width:790px">${ic('lock', 'sm')} Assistenten skickar ingen data från appen och fattar inga beslut. Ändringar öppnas i vanliga dialoger och sparas först när du bekräftar. ${onIOS() ? 'Det du säger blir text i iPhones diktering, som kan skicka ljudet till Apple.' : 'Talet blir text i webbläsarens egen taligenkänning, som kan skicka ljudet till Apple eller Google.'}</div>`; }
     function ask(q, voice = false) { q = String(q || '').trim(); if (!q)
         return; chat.push({ role: 'user', text: q, voice }); chatSuggestion = null; const r = A.answer(w(), q, { me: leadId() }); chatSuggestion = r.suggestion || null; chat.push({ role: 'assistant', text: r.text, lead: r.lead, note: r.note, items: r.items, buttons: r.buttons || [] }); if (view !== 'assistant') {
         view = 'assistant';
@@ -998,9 +1005,18 @@
     const presetRow = jid => `<div class="chip-row preset-row">${D.reminderPresets(w(), w().jobs.find(j => j.id === jid)).map(p => `<button type="button" class="pick-chip" aria-pressed="false" data-preset="${attr(JSON.stringify(p))}">${esc(p.label)}</button>`).join('')}</div>`;
     modal.addEventListener('change', e => { if (e.target.name === 'jobId' && e.target.closest('.reminder-new')) { const row = modal.querySelector('.preset-row'); if (row) row.outerHTML = presetRow(e.target.value); } });
     const remindJobs = keep => w().jobs.filter(j => j.id === keep || (j.stage !== 'closed' && !j.paid));
+    /* G7: a list, not 13 buttons. From a car the car is shown on its own line, with Ändra to pick another. */
+    function reminderCar(jid = '') {
+        const pick = select('jobId', [['', 'Ingen bil'], ...remindJobs(jid).map(j => [j.id, j.reg + ' · ' + j.car])], jid, 'data-list');
+        const j = jid && w().jobs.find(x => x.id === jid);
+        if (!j)
+            return field('Gäller bil (valfritt)', pick, true);
+        return `<div class="field full car-field"><span id="car-label">Gäller bil</span><div class="car-fixed"><strong>${esc(j.reg)} · ${esc(j.car)}</strong><button type="button" class="text-link" data-act="reminder-car">Ändra</button></div><div class="car-pick" hidden>${pick.replace('<select ', '<select aria-labelledby="car-label" ')}</div></div>`;
+    }
     function reminderDialog(text = '', fromAssistant = false, pre = {}) {
         reminderCtx = { fromAssistant };
-        showModal('Ny påminnelse', fields([`<div class="field full" role="group" aria-label="Snabbval"><span class="preset-head"><span aria-hidden="true">Snabbval</span><button type="button" class="text-link" data-act="presets-edit">Ändra snabbval</button></span>${presetRow(pre.jobId || '')}</div>`, field('Vad vill du bli påmind om?', textArea('text', text, 'required maxlength="300"'), true), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), timePick(pre.time || ''), field('Vem', select('assignee', members(), leadId())), field('Gäller bil (valfritt)', select('jobId', [['', 'Ingen bil'], ...remindJobs(pre.jobId).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true), '<p class="why full">Med klockslag kommer påminnelsen upp över skärmen när tiden har passerat och appen är öppen. Appen kan inte larma när den är stängd.</p>']), fd => {
+        const fixedCar = pre.jobId && w().jobs.some(j => j.id === pre.jobId);
+        showModal('Ny påminnelse', fields([fixedCar ? reminderCar(pre.jobId) : '', `<div class="field full" role="group" aria-label="Snabbval"><span class="preset-head"><span aria-hidden="true">Snabbval</span><button type="button" class="text-link" data-act="presets-edit">Ändra snabbval</button></span>${presetRow(pre.jobId || '')}</div>`, field('Vad vill du bli påmind om?', textArea('text', text, 'required maxlength="300"'), true), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), timePick(pre.time || ''), field('Vem', select('assignee', members(), leadId())), fixedCar ? '' : reminderCar(), '<p class="why full">Med klockslag kommer påminnelsen upp över skärmen när tiden har passerat och appen är öppen. Appen kan inte larma när den är stängd.</p>']), fd => {
             formCommit((cw, a) => D.saveReminder(cw, a, Object.fromEntries(fd)), 'Påminnelsen är sparad.');
             if (fromAssistant) {
                 chatSuggestion = null;
@@ -1588,6 +1604,13 @@
             }
             if (act === 'new-reminder') {
                 reminderDialog();
+                return;
+            }
+            if (act === 'reminder-car') {
+                const f = el.closest('.car-field');
+                f.querySelector('.car-fixed').hidden = true;
+                f.querySelector('.car-pick').hidden = false;
+                f.querySelector('select').focus();
                 return;
             }
             if (act === 'presets') {

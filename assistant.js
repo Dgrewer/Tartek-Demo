@@ -306,7 +306,17 @@
         return { text: `Det förstod jag inte riktigt. ${HELP}`, unknown: true };
     }
 
-    const api = { answer, parseDate, findPeople, findJobs, EXAMPLES, HELP };
+    /* G15: at most four suggestions, picked from what is going on. */
+    function suggestions(w, me = D.owner(w)?.id) {
+        const out = ['Vad ska jag göra först?'], g = D.reminderGroups(w);
+        if (w.jobs.some(D.unpaid)) out.push('Vilka har inte betalat?');
+        if (w.jobs.some(D.needsInvoice)) out.push('Vilka jobb ska faktureras?');
+        if (g.late.length + g.today.length) out.push('Vilka påminnelser har jag?');
+        if (w.jobs.some(j => !D.closed(j) && j.parts.some(p => p.status !== 'received'))) out.push('Vad väntar på delar?');
+        out.push('Vilka bilar lämnas ut idag?', 'Vem är ledig imorgon?');
+        return [...out.slice(0, 3), 'Påminn mig att följa upp kunden'];
+    }
+    const api = { suggestions, answer, parseDate, findPeople, findJobs, EXAMPLES, HELP };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else
