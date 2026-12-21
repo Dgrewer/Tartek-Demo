@@ -1000,16 +1000,76 @@
         D.note(cw, x, a, 'Avtalad prisgrund ändrad: ' + formValue(fd, 'reason') + '. Nya besked krävs för öppna moment.');
     } x.price = next; x.labor = Number(fd.get('labor')); x.material = Number(fd.get('material')); D.note(cw, x, a, 'Prisprognos och fakturaunderlag uppdaterade.'); })); }
     /* Reminders. A time is optional: with one, the reminder pops up over the screen once the time has passed and the app is open. */
+    /* The time as two wheels, hours and minutes, that show at once without a tap. "Ingen tid" is a choice of its own. */
+    const ROW = 44, pad2 = n => String(n).padStart(2, '0');
+    function timePick(value = '', allowNone = true, label = 'Klockslag') {
+        const [h, m] = (value || '08:00').split(':');
+        const hours = Array.from({ length: 24 }, (_, i) => pad2(i)), mins = [...new Set([...Array.from({ length: 12 }, (_, i) => pad2(i * 5)), m])].sort();
+        const col = (part, list, cur, name) => `<div class="wheel" data-part="${part}" role="spinbutton" tabindex="0" aria-label="${name}" aria-valuetext="${cur}"><span class="wheel-pad"></span>${list.map(v => `<button type="button" class="wheel-item${v === cur ? ' sel' : ''}" data-v="${v}" tabindex="-1" aria-hidden="true">${v}</button>`).join('')}<span class="wheel-pad"></span></div>`;
+        const none = allowNone && !value;
+        return `<div class="field full time-field" role="group" aria-label="${attr(label)}"><span aria-hidden="true">${esc(label)}</span><div class="time-pick${none ? ' none' : ''}" data-h="${h}" data-m="${m}"><input type="hidden" name="time" value="${attr(value)}">${allowNone ? `<button type="button" class="pick-chip no-time" aria-pressed="${none}">Ingen tid</button>` : ''}<div class="wheels">${col('h', hours, h, 'Timme')}<span class="wheel-colon" aria-hidden="true">:</span>${col('m', mins, m, 'Minut')}</div></div></div>`;
+    }
+    const pickSync = pick => { const none = pick.classList.contains('none'); pick.querySelector('input[name=time]').value = none ? '' : `${pick.dataset.h}:${pick.dataset.m}`; pick.querySelector('.no-time')?.setAttribute('aria-pressed', String(none)); };
+    function wheelTo(wheel, v, smooth = false, quiet = false) {
+        const items = [...wheel.querySelectorAll('.wheel-item')], i = Math.max(0, items.findIndex(x => x.dataset.v === v));
+        if (quiet) wheel._quiet = Date.now() + 300;
+        wheel.scrollTo({ top: i * ROW, behavior: smooth ? 'smooth' : 'auto' });
+        wheelPicked(wheel, i, quiet);
+    }
+    function wheelPicked(wheel, i, quiet) {
+        const items = wheel.querySelectorAll('.wheel-item'), it = items[Math.min(Math.max(i, 0), items.length - 1)], pick = wheel.closest('.time-pick');
+        items.forEach(x => x.classList.toggle('sel', x === it));
+        pick.dataset[wheel.dataset.part] = it.dataset.v;
+        wheel.setAttribute('aria-valuetext', it.dataset.v);
+        if (!quiet) pick.classList.remove('none');
+        pickSync(pick);
+    }
+    function setPickTime(pick, value) {
+        if (!value && pick.querySelector('.no-time')) { pick.classList.add('none'); pickSync(pick); return; }
+        const [h, m] = (value || '08:00').split(':');
+        const mw = pick.querySelector('.wheel[data-part=m]');
+        if (!mw.querySelector(`[data-v="${m}"]`)) { const b = document.createElement('button'); b.type = 'button'; b.className = 'wheel-item'; b.dataset.v = m; b.tabIndex = -1; b.setAttribute('aria-hidden', 'true'); b.textContent = m; const after = [...mw.querySelectorAll('.wheel-item')].find(x => x.dataset.v > m); mw.insertBefore(b, after || mw.lastElementChild); }
+        wheelTo(pick.querySelector('.wheel[data-part=h]'), h, true, true);
+        wheelTo(mw, m, true, true);
+        pick.classList.remove('none');
+        pickSync(pick);
+    }
+    function initTimePicks(root = modal) {
+        requestAnimationFrame(() => { for (const wheel of root.querySelectorAll('.wheel')) {
+            const pick = wheel.closest('.time-pick');
+            wheelTo(wheel, pick.dataset[wheel.dataset.part], false, true);
+            let t = 0;
+            wheel.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => { if (Date.now() < (wheel._quiet || 0)) return; wheelPicked(wheel, Math.round(wheel.scrollTop / ROW), false); }, 90); }, { passive: true });
+        } });
+    }
+    modal.addEventListener('click', e => {
+        const item = e.target.closest('.wheel-item'), none = e.target.closest('.no-time'), preset = e.target.closest('[data-preset]');
+        if (item) { e.preventDefault(); wheelTo(item.closest('.wheel'), item.dataset.v, true); }
+        else if (none) { e.preventDefault(); const pick = none.closest('.time-pick'); pick.classList.toggle('none'); pickSync(pick); }
+        else if (preset) {
+            e.preventDefault();
+            const p = JSON.parse(preset.dataset.preset), form = preset.closest('form');
+            form.querySelector('[name=text]').value = p.text;
+            form.querySelector('[name=date]').value = p.date;
+            setPickTime(form.querySelector('.time-pick'), p.time);
+            form.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', String(b === preset)));
+        }
+    });
+    modal.addEventListener('keydown', e => { const wheel = e.target.closest?.('.wheel'); if (!wheel || !['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); const items = [...wheel.querySelectorAll('.wheel-item')], i = items.findIndex(x => x.classList.contains('sel')) + (e.key === 'ArrowDown' ? 1 : -1); if (items[i]) wheelTo(wheel, items[i].dataset.v, true); });
+    /* Ready-made reminders for the chosen car, or general ones without a car. */
+    const presetRow = jid => `<div class="chip-row preset-row">${D.reminderPresets(w(), w().jobs.find(j => j.id === jid)).map(p => `<button type="button" class="pick-chip" aria-pressed="false" data-preset="${attr(JSON.stringify(p))}">${esc(p.label)}</button>`).join('')}</div>`;
+    modal.addEventListener('change', e => { if (e.target.name === 'action') requestAnimationFrame(() => modal.querySelectorAll('.wheel').forEach(wh => wheelTo(wh, wh.closest('.time-pick').dataset[wh.dataset.part], false, true))); if (e.target.name === 'jobId' && e.target.closest('.reminder-new')) { const row = modal.querySelector('.preset-row'); if (row) row.outerHTML = presetRow(e.target.value); } });
     const remindJobs = keep => w().jobs.filter(j => j.id === keep || (j.stage !== 'closed' && !j.paid));
     function reminderDialog(text = '', fromAssistant = false, pre = {}) {
-        showModal('Ny påminnelse', fields([field('Vad vill du bli påmind om?', textArea('text', text, 'required maxlength="300"'), true), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), field('Klockslag (valfritt)', input('time', pre.time || '', 'time')), field('Vem', select('assignee', members(), leadId())), field('Gäller bil (valfritt)', select('jobId', [['', 'Ingen bil'], ...remindJobs(pre.jobId).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true), '<p class="why full">Med klockslag kommer påminnelsen upp över skärmen när tiden har passerat och appen är öppen. Appen kan inte larma när den är stängd.</p>']), fd => {
+        showModal('Ny påminnelse', fields([`<div class="field full" role="group" aria-label="Snabbval"><span aria-hidden="true">Snabbval</span>${presetRow(pre.jobId || '')}</div>`, field('Vad vill du bli påmind om?', textArea('text', text, 'required maxlength="300"'), true), field('Dag', input('date', pre.date || D.day(), 'date', 'required')), timePick(pre.time || ''), field('Vem', select('assignee', members(), leadId())), field('Gäller bil (valfritt)', select('jobId', [['', 'Ingen bil'], ...remindJobs(pre.jobId).map(j => [j.id, j.reg + ' · ' + j.car])], pre.jobId || ''), true), '<p class="why full">Med klockslag kommer påminnelsen upp över skärmen när tiden har passerat och appen är öppen. Appen kan inte larma när den är stängd.</p>']), fd => {
             formCommit((cw, a) => D.saveReminder(cw, a, Object.fromEntries(fd)), 'Påminnelsen är sparad.');
             if (fromAssistant) {
                 chatSuggestion = null;
                 chat.push({ role: 'assistant', text: 'Påminnelsen är sparad. Du hittar den under Mer → Påminnelser.' });
                 render();
             }
-        }, 'Spara påminnelse');
+        }, 'Spara påminnelse', { cls: 'reminder-new' });
+        initTimePicks();
     }
     const reminderWhen = r => `${D.dayText(r.date)}${r.time ? ' kl ' + r.time : ''}`;
     function reminderAction(id) {
@@ -1019,10 +1079,11 @@
         const j = r.jobId && w().jobs.find(x => x.id === r.jobId);
         const head = `<p class="why" style="margin-bottom:12px">${esc(reminderWhen(r))} · ${esc(name(r.assignee))}${j ? ' · ' + esc(j.reg) : ''}</p>`;
         const choices = r.done ? [['open', 'Gör ej klar'], ['delete', 'Ta bort']] : [['done', 'Klar'], ['move', 'Flytta'], ['delete', 'Ta bort']];
-        showModal(r.text, `${head}${fields([field('Vad vill du göra?', select('action', choices, choices[0][0]), true), `<div class="full move-fields form-grid">${field('Ny dag', input('date', D.day(1), 'date'))}${field('Klockslag (valfritt)', input('time', r.time || '', 'time'))}</div>`])}`, fd => {
+        showModal(r.text, `${head}${fields([field('Vad vill du göra?', select('action', choices, choices[0][0]), true), `<div class="full move-fields form-grid">${field('Ny dag', input('date', D.day(1), 'date'))}${timePick(r.time || '')}</div>`])}`, fd => {
             const act = formValue(fd, 'action');
             formCommit((cw, a) => act === 'delete' ? D.deleteReminder(cw, a, id) : act === 'move' ? D.moveReminder(cw, a, id, formValue(fd, 'date'), formValue(fd, 'time')) : D.setReminderDone(cw, a, id, act === 'done'), act === 'delete' ? 'Påminnelsen är borttagen.' : act === 'move' ? 'Påminnelsen är flyttad.' : act === 'done' ? 'Klar.' : 'Påminnelsen är öppen igen.');
         }, 'Spara', { cls: 'reminder-form' });
+        initTimePicks();
     }
     function reminderRow(r) {
         const j = r.jobId && w().jobs.find(x => x.id === r.jobId);
@@ -1067,7 +1128,8 @@
         }
         if (extra === 'pick') {
             const r = w().reminders.find(x => x.id === ids[0]);
-            showModal('Påminn igen', fields([field('Dag', input('date', D.day(1), 'date', `required min="${D.day()}"`)), field('Klockslag', input('time', r?.time || '07:00', 'time', 'required'))]), fd => { formCommit((cw, a) => ids.forEach(id => D.moveReminder(cw, a, id, formValue(fd, 'date'), formValue(fd, 'time'))), 'Du blir påmind igen ' + D.dayText(formValue(fd, 'date')).toLowerCase() + ' kl ' + formValue(fd, 'time') + '.'); closeModal(); }, 'Spara', { locked: true });
+            showModal('Påminn igen', fields([field('Dag', input('date', D.day(1), 'date', `required min="${D.day()}"`)), timePick(r?.time || '07:00', false)]), fd => { formCommit((cw, a) => ids.forEach(id => D.moveReminder(cw, a, id, formValue(fd, 'date'), formValue(fd, 'time'))), 'Du blir påmind igen ' + D.dayText(formValue(fd, 'date')).toLowerCase() + ' kl ' + formValue(fd, 'time') + '.'); closeModal(); }, 'Spara', { locked: true });
+            initTimePicks();
             return;
         }
         const [date, time] = extra === 'hour' ? D.stamp(60).split('T') : [D.day(1), '07:00'];

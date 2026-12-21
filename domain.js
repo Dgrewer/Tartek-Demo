@@ -299,6 +299,33 @@
         w.reminders.push(r);
         return r;
     }
+    /* Ready-made reminders: one tap fills in text, day and time, and all of it can be changed.
+       Only what the app does not already remind about by itself: no "Skicka fakturan" after delivery, no "Fråga om betalningen" after 14 days, no parts, insurance, customer replies or delivery. */
+    const roundUp5 = (minutes) => { const [d, t] = stamp(minutes).split('T'); let [h, m] = t.split(':').map(Number); m = Math.ceil(m / 5) * 5; if (m === 60) { m = 0; h++; } return h > 23 ? [addDays(d, 1), '08:00'] : [d, `${pad2(h)}:${pad2(m)}`]; };
+    function reminderPresets(w, j) {
+        const out = [], add = (key, label, text, date, time = '') => out.push({ key, label, text, date: time && date + 'T' + time <= stamp() ? addDays(date, 1) : date, time }); /* A time today that has already passed moves to tomorrow. */
+        if (j) {
+            const cust = j.customer || 'kunden', car = `${j.reg} ${j.car}`, handedOver = ['delivered', 'invoiced'].includes(j.stage);
+            const [d2, t2] = roundUp5(120);
+            add('call', 'Ring kunden', `Ring ${cust} om ${car}.`, d2, t2);
+            if (handedOver && !j.paid)
+                add('pay', 'Påminn om betalning', `Påminn ${cust} om betalningen för ${car}.`, day(7), '09:00');
+            if (!closed(j))
+                add('invoice', 'Kolla att fakturan är skickad', `Kolla att fakturan för ${car} är skickad.`, day(1), '09:00');
+            if (!closed(j))
+                add('quote', 'Följ upp offerten', `Följ upp offerten till ${cust} för ${car}.`, day(3));
+            if (handedOver)
+                add('check', 'Boka efterkontroll', `Boka efterkontroll med ${cust} för ${car}.`, day(30));
+            add('status', 'Uppdatera status i appen', `Uppdatera status för ${car} i appen.`, day(), '16:00');
+            return out;
+        }
+        add('material', 'Beställ lack eller material', 'Beställ lack eller material.', day(1), '08:00');
+        add('supplier', 'Ring leverantören', 'Ring leverantören.', day(1), '08:00');
+        add('bill', 'Betala leverantörsfaktura', 'Betala leverantörsfakturan.', day(3), '09:00');
+        add('cash', 'Stäm av kassan', 'Stäm av kassan: kontant och Swish.', day(), '17:00');
+        add('service', 'Service på utrustning', 'Service på utrustningen: lackbox, filter eller lyft.', day(7));
+        return out;
+    }
     const findReminder = (w, id) => { const r = w.reminders.find(x => x.id === id); ensure(r, 'Påminnelsen saknas.'); return r; };
     /* Move to a new day and maybe a time. Snoozing is the same thing: "om 1 timme" is today at a later time. */
     function moveReminder(w, a, id, date, time = '') {
@@ -1295,7 +1322,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_ASK_DAYS, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { reminderPresets, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_ASK_DAYS, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else
