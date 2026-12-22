@@ -1282,7 +1282,7 @@
         closeModal();
     }
     /* Closed without a choice, for example with the back gesture: ask again in a quarter of an hour. */
-    modal.addEventListener('close', () => { if (!modal.classList.contains('alarm-dialog')) return; modal.classList.remove('alarm-dialog'); const now = Date.now(); for (const r of D.dueAlarms(w(), leadId())) alarmQuiet.set(r.id, now + 15 * 60000); });
+    modal.addEventListener('close', () => { if (modal.open || !modal.classList.contains('alarm-dialog')) return; modal.classList.remove('alarm-dialog'); const now = Date.now(); for (const r of D.dueAlarms(w(), leadId())) alarmQuiet.set(r.id, now + 15 * 60000); });
     setInterval(() => alarmCheck(), 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(alarmCheck, 400); });
     function settingsDialog(act, id, extra) { const cw = w(); if (act === 'tpl-add') {
@@ -2316,7 +2316,8 @@
     finally {
         submit.disabled = false;
     } });
-    modal.addEventListener('close', () => { micStop(); modalHandler = null; modalLocked = false;
+    modal.addEventListener('close', () => { /* The close signal can arrive after the next window has already opened; that window keeps its Spara. */
+        if (!modal.open) { micStop(); modalHandler = null; modalLocked = false; }
         /* Closed with a button or Esc: take the window's place in the history away too. */
         if (closeFromPop)
             closeFromPop = false;

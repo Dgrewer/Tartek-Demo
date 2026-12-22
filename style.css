@@ -1034,3 +1034,7 @@ p, .why, .help { text-wrap: pretty; }
 .settings-bar.scrolled .bar-title { visibility: visible; }
 @media (min-width: 821px) { .settings-bar { max-width: 760px; min-height: 56px; } .settings-bar .job-bar-end { display: none; } .settings-bar .bar-title { border-left: 1px solid var(--line); padding-left: 12px; } }
 @media (max-width: 820px) { .view-subpage .mobile-top { display: none; } .settings-bar { background: #fcfcfa; flex-wrap: wrap; row-gap: 0; } .settings-bar .bar-title { order: 3; flex-basis: 100%; display: none; padding: 0 0 6px 4px; } .settings-bar.scrolled .bar-title { display: block; } }
+/* The arrow sits level with the logo, the bell and the page's name. */
+.settings-bar .back { margin: 0; }
+/* On a phone the bar starts at the very top, as on the job card. */
+@media (max-width: 820px) { .view-subpage .content { padding-top: 0; } }
