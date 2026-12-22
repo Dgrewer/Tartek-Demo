@@ -968,3 +968,27 @@ dialog.alarm-dialog .dialog-head h2 { color: #fff; }
 .pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pick-text span { color: var(--muted); }
 .pick-row > .icon:last-child { color: var(--muted); }
+/* K6, K7: blocks are never narrower than a finger; a narrow block shows the model's last word; on a computer the task may take two lines. */
+.plan-block { min-width: 44px; }
+.model-short { display: none; }
+.plan-block.narrow .model-full { display: none; }
+.plan-block.narrow .model-short { display: inline; }
+@media (max-width: 820px) { .plan-model { overflow-wrap: normal; word-break: normal; hyphens: none; } }
+@media (min-width: 821px) { .plan-track { --block: calc(5.6rem + 24px); } .plan-task { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; } }
+/* K22: the colours fold under the heading on a phone. */
+.legend-fold { display: none; }
+@media (max-width: 820px) {
+  .legend-fold { display: block; margin: -8px 0 12px; }
+  .legend-fold summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--muted); font-weight: 600; cursor: pointer; }
+  .legend-fold summary::-webkit-details-marker { display: none; }
+  .legend-fold .fold-icon { transform: rotate(90deg); width: 18px; height: 18px; }
+  .legend-fold[open] .fold-icon { transform: rotate(-90deg); }
+  .legend-fold .plan-legend { margin-top: 4px; }
+}
+/* K23: an hour cut by the left edge fades out instead of showing half a number. */
+.plan-axis-scroll { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 18px); mask-image: linear-gradient(90deg, transparent 0, #000 18px); }
+/* K33: public holidays look like a red day in a calendar. */
+.day-chip.red-day strong, .day-chip.red-day span { color: var(--red); }
+.day-chip.red-day.on strong, .day-chip.red-day.on span { color: #ffd2cf; }
+/* K34: the month name is at least 16 px; it may reach over the next day's empty space. */
+.day-month { font-size: 1rem; overflow: visible; }

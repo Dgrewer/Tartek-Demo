@@ -597,12 +597,21 @@
     const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return isoDay(d); };
     const mondayOf = iso => { const d = new Date(iso + 'T12:00:00'); return addDays(iso, -((d.getDay() + 6) % 7)); };
     const arrow = (act, extra, label, cls) => `<button type="button" class="plan-more ${cls}" data-act="${act}" data-extra="${attr(extra)}" aria-label="${attr(label)}" title="${attr(label)}">${ic('arrow')}</button>`;
+    /* K33: Swedish public holidays, and the eves most workshops close on, are marked like a red day in a calendar. */
+    function easter(y) { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mon = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1; return `${y}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`; }
+    const holidayCache = new Map();
+    function holiday(iso) {
+        const y = Number(iso.slice(0, 4));
+        if (!holidayCache.has(y)) { const e = easter(y), mid = Array.from({ length: 7 }, (_, i) => `${y}-06-${19 + i}`).find(d => new Date(d + 'T12:00:00').getDay() === 5);
+            holidayCache.set(y, { [`${y}-01-01`]: 'Nyårsdagen', [`${y}-01-06`]: 'Trettondedag jul', [addDays(e, -2)]: 'Långfredagen', [e]: 'Påskdagen', [addDays(e, 1)]: 'Annandag påsk', [`${y}-05-01`]: 'Första maj', [addDays(e, 39)]: 'Kristi himmelsfärdsdag', [`${y}-06-06`]: 'Nationaldagen', [mid]: 'Midsommarafton', [addDays(mid, 1)]: 'Midsommardagen', [`${y}-12-24`]: 'Julafton', [`${y}-12-25`]: 'Juldagen', [`${y}-12-26`]: 'Annandag jul', [`${y}-12-31`]: 'Nyårsafton' }); }
+        return holidayCache.get(y)[iso] || '';
+    }
     function planWeek() {
         const used = D.plannedDates(w()), here = mondayOf(planDate), now = mondayOf(D.day());
         const lo = [here, now, planWeekShown || here].sort()[0], hi = [here, now, planWeekShown || here].sort()[2];
         const first = addDays(lo, -8 * 7), last = addDays(hi, 16 * 7), weeks = [];
         for (let m = first; m <= last; m = addDays(m, 7)) weeks.push(m);
-        const chip = iso => { const x = new Date(iso + 'T12:00:00'); return `<button type="button" class="day-chip${iso === planDate ? ' on' : ''}" data-act="plan-date" data-extra="${iso}" aria-pressed="${iso === planDate}"${iso === D.day() ? ' aria-current="date"' : ''} aria-label="${attr(longDate(iso))}"><span>${WEEKDAYS[x.getDay()]}</span><strong>${x.getDate()}</strong></button>`; };
+        const chip = iso => { const x = new Date(iso + 'T12:00:00'), red = holiday(iso); return `<button type="button" class="day-chip${iso === planDate ? ' on' : ''}${red ? ' red-day' : ''}" data-act="plan-date" data-extra="${iso}" aria-pressed="${iso === planDate}"${iso === D.day() ? ' aria-current="date"' : ''} aria-label="${attr(longDate(iso) + (red ? ', ' + red : ''))}"${red ? ` title="${attr(red)}"` : ''}><span>${WEEKDAYS[x.getDay()]}</span><strong>${x.getDate()}</strong></button>`; };
         const week = m => {
             const days = Array.from({ length: 7 }, (_, i) => addDays(m, i)), weekend = days.slice(5), open = weekend.includes(planDate), busy = weekend.find(d => used.has(d));
             const shown = open ? days : days.slice(0, 5);
@@ -617,7 +626,9 @@
         const bar = document.querySelector('.mobile-top'), sticky = bar && bar.offsetParent !== null && getComputedStyle(bar).position === 'sticky';
         app.style.setProperty('--plan-top', sticky ? bar.offsetHeight + 'px' : '0px');
     }
-    addEventListener('resize', () => { if (view === 'plan') planStickyTop(); });
+    /* K6: a block too narrow for the whole model name shows its last word. */
+    const narrowBlocks = () => app.querySelectorAll('.plan-block').forEach(b => { b.classList.remove('narrow'); const m = b.querySelector('.plan-model'), full = m?.querySelector('.model-full'); if (!full) return; const widest = Math.max(0, ...[...full.getClientRects()].map(r => r.width)); const cs = getComputedStyle(b), room = b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (b.querySelector('.car-swatch')?.offsetWidth || 0); if (widest > Math.min(room, m.clientWidth) + 1 || m.scrollHeight > m.clientHeight + 1) b.classList.add('narrow'); });
+    addEventListener('resize', () => { if (view === 'plan') { planStickyTop(); narrowBlocks(); } });
     let planLead = 'board', planReturn = false;
     /* A quick, soft scroll (about 0.4 s) that the browser's own smooth scroll cannot promise over many weeks. */
     function glide(el, left, ms = 420) {
@@ -632,14 +643,26 @@
     }
     for (const type of ['pointerdown', 'touchstart', 'wheel']) app.addEventListener(type, e => { planLead = e.target.closest?.('.plan-axis-scroll') ? 'axis' : 'board'; }, { passive: true, capture: true });
     const smooth = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    /* K4: a tap on an empty place in a person's row plans a task there, at the nearest half hour. */
+    app.addEventListener('click', e => {
+        if (view !== 'plan' || e.target.closest('.plan-block')) return;
+        const track = e.target.closest('.plan-track');
+        if (!track?.dataset.member) return;
+        const r = track.getBoundingClientRect(), at = Math.max(0, Math.min(1410, Math.round((e.clientX - r.left) / r.width * 1440 / 30) * 30));
+        planPick({ assignee: track.dataset.member, date: planDate, time: clock(at) });
+    });
+    /* K8: only the week on screen can be reached with Tab or a screen reader; the other weeks are inert until they are swiped in. */
+    const markWeeks = strip => { const i = Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth)); [...strip.children].forEach((wk, n) => { wk.inert = n !== i; }); };
     function planAfterRender() {
         const strip = app.querySelector('.week-strip'), board = app.querySelector('.plan-scroll');
         if (strip) {
             const target = strip.querySelector(`[data-week="${planWeekShown || mondayOf(planDate)}"]`) || strip.querySelector(`[data-week="${mondayOf(planDate)}"]`);
             if (target) strip.scrollTo({ left: target.offsetLeft, behavior: 'instant' });
-            strip.addEventListener('scroll', () => { const i = Math.round(strip.scrollLeft / strip.clientWidth); planWeekShown = strip.children[i]?.dataset.week || planWeekShown; }, { passive: true });
+            markWeeks(strip);
+            strip.addEventListener('scroll', () => { const i = Math.round(strip.scrollLeft / strip.clientWidth); planWeekShown = strip.children[i]?.dataset.week || planWeekShown; markWeeks(strip); }, { passive: true });
         }
         planStickyTop();
+        narrowBlocks();
         if (board) {
             const hour = () => app.querySelector('.plan-axis').clientWidth / 24, axisBox = app.querySelector('.plan-axis-scroll');
             /* The hours sit in the sticky header, apart from the rows, so the two scrollers follow each other. */
@@ -662,34 +685,47 @@
             }
         }
     }
+    /* K6: on a narrow block the model name is shortened to its last word (Golf, 308, XC60), never split in the middle of a word. */
+    const shortModel = car => { const parts = String(car).trim().split(/\s+/); return parts.length > 1 ? parts.at(-1) : parts[0]; };
     function planBlock(b, plan) {
         const span = (plan.to - plan.from) * 60, left = (b.start - plan.from * 60) / span * 100, width = (b.end - b.start) / span * 100, j = b.job;
         const clash = D.clashText(b.clash), label = `${j.car} ${j.reg}, ${b.task.name}, ${clock(b.start)} till ${clock(b.end)}, ${b.status.label}${clash ? '. ' + clash : ''}`;
-        return `<button type="button" class="plan-block status-${b.status.code}${clash ? ' clash' : ''}" data-act="open-job" data-id="${attr(j.id)}" style="--left:${left.toFixed(3)}%;--width:${width.toFixed(3)}%;--lane:${b.lane}" aria-label="${attr(label)}" title="${attr(label)}"><span class="plan-block-top">${carSwatch(j.carColor)}<strong class="plan-model">${esc(j.car)}</strong></span><span class="plan-reg"><span>${esc(j.reg)}</span>${clash ? ic('warning', 'sm plan-icon plan-clash-icon') : ic(b.status.icon, 'sm plan-icon')}</span><span class="plan-task">${esc(b.task.name)}</span></button>`;
+        return `<button type="button" class="plan-block status-${b.status.code}${clash ? ' clash' : ''}" data-act="plan-block" data-id="${attr(j.id)}" data-tid="${attr(b.task.id)}" style="--left:${left.toFixed(3)}%;--width:${width.toFixed(3)}%;--lane:${b.lane}" aria-label="${attr(label)}" title="${attr(label)}"><span class="plan-block-top">${carSwatch(j.carColor)}<strong class="plan-model"><span class="model-full">${esc(j.car)}</span><span class="model-short" aria-hidden="true">${esc(shortModel(j.car))}</span></strong></span><span class="plan-reg"><span>${esc(j.reg)}</span>${clash ? ic('warning', 'sm plan-icon plan-clash-icon') : ic(b.status.icon, 'sm plan-icon')}</span><span class="plan-task">${esc(b.task.name)}</span></button>`;
     }
     function planView() {
         const plan = D.planDay(w(), planDate), hours = Array.from({ length: plan.to - plan.from + 1 }, (_, i) => plan.from + i);
         const count = !plan.open ? 'Inga moment kvar att göra' : plan.blocked ? `${plan.blocked} av ${plan.open} moment kan inte starta` : `Alla ${plan.open} moment kan starta eller pågår`;
         const clashes = plan.clashes ? `. ${plan.clashes} ${plan.clashes === 1 ? 'krock' : 'krockar'} att lösa` : '';
-        const summary = (planDate === D.day() ? count : `${upperFirst(longDate(planDate))}: ${count.charAt(0).toLowerCase() + count.slice(1)}`) + clashes;
+        const red = holiday(planDate) ? `${holiday(planDate)}. ` : '';
+        const summary = red + (planDate === D.day() ? count : `${upperFirst(longDate(planDate))}: ${count.charAt(0).toLowerCase() + count.slice(1)}`) + clashes;
         const head = `<div class="page-head plan-head"><div><h1>Planering</h1><p>${esc(summary)}</p></div>${btn('Planera moment', 'plan-pick', { class: 'primary head-plan', icon: 'plus' })}</div>`;
         const legend = where => `<ul class="plan-legend legend-${where}" aria-label="Färgerna betyder">${PLAN_LEGEND.map(code => `<li>${statusBadge({ code, ...D.DISPLAY_STATUS[code] })}</li>`).join('')}</ul>`;
         const late = (plan.late ? arrow('plan-late', Math.ceil(plan.lastEnd / 60), 'Det finns planerat arbete efter kl. 16. Visa senare tider', 'plan-late') : '')
             + (plan.early ? arrow('plan-early', Math.floor(plan.firstStart / 60), 'Det finns planerat arbete före kl. 07. Visa tidigare tider', 'plan-early') : '');
         const axis = `<div class="plan-axis"><span class="sr-only">Tidslinje från 00 till 24. Svep i sidled för fler tider.</span>${hours.map((h, i) => `<span aria-hidden="true" style="--at:${(i / (hours.length - 1) * 100).toFixed(3)}%"${h % 2 ? ' class="odd"' : ''}>${String(h).padStart(2, '0')}</span>`).join('')}</div>`;
-        const rows = plan.rows.map(r => `<section class="plan-row" aria-label="${attr(r.member.name)}"><div class="plan-who"><h2>${esc(r.member.name)}</h2><p class="plan-line tone-${r.line.tone}">${r.line.tone === 'clash' ? `<span class="plan-line-icon clash">${ic('warning', 'sm')}</span>` : ['stopped', 'waiting', 'draft'].includes(r.line.tone) ? `<span class="plan-line-icon status-${r.line.tone}">${ic(D.DISPLAY_STATUS[r.line.tone].icon, 'sm')}</span>` : ''}<span>${esc(r.line.text)}</span></p></div><div class="plan-track" style="--lanes:${r.lanes};--hours:${plan.to - plan.from}">${r.blocks.map(b => planBlock(b, plan)).join('')}</div></section>`).join('');
+        const rows = plan.rows.map(r => `<section class="plan-row" aria-label="${attr(r.member.name)}"><div class="plan-who"><h2>${esc(r.member.name)}</h2><p class="plan-line tone-${r.line.tone}">${r.line.tone === 'clash' ? `<span class="plan-line-icon clash">${ic('warning', 'sm')}</span>` : ['stopped', 'waiting', 'draft'].includes(r.line.tone) ? `<span class="plan-line-icon status-${r.line.tone}">${ic(D.DISPLAY_STATUS[r.line.tone].icon, 'sm')}</span>` : ''}<span>${esc(r.line.text)}</span></p></div><div class="plan-track" data-member="${attr(r.member.id)}" style="--lanes:${r.lanes};--hours:${plan.to - plan.from}" title="Tryck på en tom plats för att planera ett moment där">${r.blocks.map(b => planBlock(b, plan)).join('')}</div></section>`).join('');
         /* Dates and hours stay at the top while the people scroll past underneath. */
         const top = `<div class="plan-wrap"><div class="panel plan-board plan-top"><div class="plan-axis-scroll"><div class="plan-inner"><div class="plan-axis-row"><span class="plan-axis-gap"></span>${axis}</div></div></div></div>${late}</div>`;
-        return `${head}<div class="plan-sticky"><div class="plan-tools">${planWeek()}${legend('top')}</div>${top}</div><div class="plan-wrap"><div class="panel plan-board plan-body"><div class="plan-scroll"><div class="plan-inner">${rows}</div></div></div></div>${legend('bottom')}`;
+        /* K22: on a phone the colours are explained in a fold just under the heading, not at the bottom. */
+        const fold = `<details class="legend-fold" data-fold="plan-legend" ${foldOpen('plan-legend') ? 'open' : ''}><summary>Vad betyder färgerna?${ic('chev', 'fold-icon')}</summary>${legend('fold')}</details>`;
+        return `${head}${fold}<div class="plan-sticky"><div class="plan-tools">${planWeek()}${legend('top')}</div>${top}</div><div class="plan-wrap"><div class="panel plan-board plan-body"><div class="plan-scroll"><div class="plan-inner">${rows}</div></div></div></div>`;
+    }
+    /* K4: a block on the board offers both: open the job, or plan the task again. */
+    function planSheet(j, tid) {
+        const t = j?.tasks.find(x => x.id === tid);
+        if (!t) return;
+        const clash = D.clashText(D.conflicts(w(), j, t));
+        showModal(`${j.car} · ${j.reg}`, `<p><strong>${esc(t.name)}</strong></p><p class="muted">${esc(t.assignee ? name(t.assignee) : 'Ingen ansvarig')}, ${esc(workWindow(t).charAt(0).toLowerCase() + workWindow(t).slice(1))}</p>${clash ? `<div class="notice clash-note">${ic('warning', 'sm')}<span>${esc(clash)}</span></div>` : ''}`, null, '', { foot: `<div class="dialog-foot">${btn('Planera om', 'plan-again', { id: j.id, tid: t.id, icon: 'calendar' })}${btn('Öppna jobbet', 'plan-open', { id: j.id, class: 'primary' })}</div>` });
     }
     /* K3: one list to tap in, the chosen day first, then what has no time yet, then other days. Each row is the car first, then the task and who does it. */
-    function planPick() {
+    function planPick(pre = {}) {
         const all = w().jobs.filter(j => !D.closed(j)).flatMap(j => j.tasks.filter(t => !D.finished(t)).map(t => ({ j, t })));
         const when = t => t.date ? `${D.relDay(t.date)} ${t.time || ''}`.trim() : 'ingen tid';
-        const rowOf = ({ j, t }) => `<button type="button" class="pick-row" data-act="plan-pick-row" data-id="${attr(j.id)}" data-tid="${attr(t.id)}">${carSwatch(j.carColor)}<span class="pick-text"><strong>${esc(j.car)} · ${esc(j.reg)}</strong><span>${esc(t.name)} · ${esc(t.assignee ? name(t.assignee) : 'ingen ansvarig')}, ${esc(when(t))}</span></span>${ic('chev')}</button>`;
+        const rowOf = ({ j, t }) => `<button type="button" class="pick-row" data-act="plan-pick-row" data-id="${attr(j.id)}" data-tid="${attr(t.id)}"${pre.assignee ? ` data-extra="${attr(pre.assignee + '|' + pre.date + '|' + pre.time)}"` : ''}>${carSwatch(j.carColor)}<span class="pick-text"><strong>${esc(j.car)} · ${esc(j.reg)}</strong><span>${esc(t.name)} · ${esc(t.assignee ? name(t.assignee) : 'ingen ansvarig')}, ${esc(when(t))}</span></span>${ic('chev')}</button>`;
         const byTime = (a, b) => (a.t.date || '').localeCompare(b.t.date || '') || (a.t.time || '').localeCompare(b.t.time || '') || a.j.car.localeCompare(b.j.car, 'sv');
         const groups = [[upperFirst(longDate(planDate)), all.filter(x => x.t.date === planDate && x.t.assignee)], ['Inte planerat än', all.filter(x => !x.t.date || !x.t.assignee)], ['Andra dagar', all.filter(x => x.t.date && x.t.date !== planDate && x.t.assignee)]].filter(([, l]) => l.length);
-        showModal('Planera moment', all.length ? `<p class="small muted" style="margin-bottom:10px">Välj momentet du vill planera.</p>${groups.map(([title, l]) => `<section class="pick-group"><h3>${esc(title)} <span class="count">${l.length}</span></h3><div class="pick-list">${l.sort(byTime).map(rowOf).join('')}</div></section>`).join('')}` : '<p>Det finns inga öppna moment att planera.</p>', null, '', { cls: 'pick-form' });
+        const lead = pre.assignee ? `Välj momentet som ${esc(name(pre.assignee))} ska göra ${esc(D.relDay(pre.date))} kl ${esc(pre.time)}.` : 'Välj momentet du vill planera.';
+        showModal('Planera moment', all.length ? `<p class="small muted" style="margin-bottom:10px">${lead}</p>${groups.map(([title, l]) => `<section class="pick-group"><h3>${esc(title)} <span class="count">${l.length}</span></h3><div class="pick-list">${l.sort(byTime).map(rowOf).join('')}</div></section>`).join('')}` : '<p>Det finns inga öppna moment att planera.</p>', null, '', { cls: 'pick-form' });
     }
     function settingsView() { const cw = w(); return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Inställningar</h1><p>Det du ändrar här gäller hela arbetsplatsen.</p></div>${btn('Ny arbetsplats', 'new-workspace', { class: 'primary', icon: 'plus' })}</div><div class="settings-grid"><section class="panel panel-pad"><div class="queue-head"><h2>Företagsprofil</h2>${btn('Ändra', 'profile', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Företag', cw.name], ['Ägare', D.fullName(D.owner(cw))], ['Kontakt', cw.contact], ['Aktiva arbetsområden', cw.modules.filter(x => x !== 'insurance').map(areaName).join(', ') || 'Grundplattform']])}<p class="muted small">Arbetsplatserna hålls isär i demon. Det finns ingen riktig inloggning eller behörighet än.</p></section><section class="panel panel-pad"><h2>Verksamhetsområden</h2><p class="small muted" style="margin:8px 0">Välj vad ni arbetar med. Allt hamnar på samma jobb och på Idag.</p>${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => `<label class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${id === 'insurance' ? 'Besked och finansiering' : esc(m.templates.join(', '))}</span></span><input type="checkbox" class="switch" data-change="module" data-extra="${id}" ${cw.modules.includes(id) ? 'checked' : ''} aria-label="Aktivera ${attr(m.name)}"></label>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Personal</h2>${btn('Lägg till', 'new-member', { class: 'smallbtn', icon: 'plus' })}</div>${cw.members.map(m => `<div class="setting-row"><span><strong>${esc(D.fullName(m))}</strong><br><span class="small muted">${m.id === D.owner(cw).id ? 'Ägare · arbetsledare' : m.role === 'admin' ? 'Arbetsledare' : m.noApp ? 'Medarbetare · utan app' : 'Medarbetare'}</span></span>${m.role !== 'admin' || D.isOwner(cw, actor()) || m.id === actor().id ? btn('Ändra', 'edit-member', { id: m.id, class: 'smallbtn', icon: 'edit' }) : ''}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Momentmallar & resurser</h2>${btn('Resurs', 'new-resource', { class: 'smallbtn', icon: 'plus' })}</div>${['core', ...cw.modules.filter(x => x !== 'insurance')].map(id => `<div class="setting-row"><span><strong>${areaName(id)}</strong><br><span class="small muted">${esc((cw.templates[id] || D.MODULES[id].templates).join(', '))}</span></span>${btn('Mallar', 'templates', { id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}${cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core').map(r => `<div class="setting-row"><span><strong>${esc(r.name)}</strong><br><span class="small muted">Resurs · ${esc(areaName(r.area))}</span></span>${btn('Ändra', 'edit-resource', { id: r.id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Prisgrund för nya jobb</h2>${btn('Ändra', 'defaults', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Exempelgräns', cw.settings.percent + ' %'], ['Högsta tillägg', money(cw.settings.cap)], ['Avtalsreferens', cw.settings.terms], ['Betalningsvillkor', D.payDays(cw) + ' dagar']])}<p class="small muted">Sparade order ändras inte retroaktivt. Kontrollera faktisk avtalsgrund före skarp drift.</p></section><section class="panel panel-pad"><div class="queue-head"><h2>Flytta in jobb från Excel</h2>${btn('Läs in', 'jobs-import', { class: 'smallbtn', icon: 'upload' })}</div><p class="small muted">Har ni pågående jobb i Excel eller en CSV-fil? Läs in dem, så blir varje rad ett jobb som utkast. Du ser allt innan något sparas.</p></section><section class="panel panel-pad"><h2>Demodata & säkerhetskopia</h2><p class="small muted" style="margin:9px 0 13px">Endast den här arbetsplatsen, inklusive lokalt sparade bilder. Ingen synk eller garanterad beständighet.</p><div class="btn-row">${btn('Exportera', 'export', { icon: 'download', class: 'smallbtn' })}${btn('Importera', 'import', { icon: 'upload', class: 'smallbtn' })}${btn('Återställ demo', 'reset', { icon: 'refresh', class: 'danger smallbtn' })}</div></section></div>`; }
     /* The assistant: questions in your own words, typed or spoken. Answers come from the workspace in the app. */
@@ -1676,10 +1712,25 @@
                 dueDialog(getJob(id));
                 return;
             }
-            if (act === 'plan-pick-row') {
+            if (act === 'plan-again') {
                 const j = getJob(id), t = j?.tasks.find(x => x.id === tid);
                 closeModal();
                 if (t) setTimeout(() => assign(j, t));
+                return;
+            }
+            if (act === 'plan-open') {
+                closeModal();
+                openJob(id);
+                return;
+            }
+            if (act === 'plan-block') {
+                planSheet(getJob(id), tid);
+                return;
+            }
+            if (act === 'plan-pick-row') {
+                const j = getJob(id), t = j?.tasks.find(x => x.id === tid), [assignee, date, time] = extra ? extra.split('|') : [];
+                closeModal();
+                if (t) setTimeout(() => assign(j, t, assignee ? { assignee, date, time } : {}));
                 return;
             }
             if (act === 'open-job') {
