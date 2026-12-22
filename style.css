@@ -992,3 +992,16 @@ dialog.alarm-dialog .dialog-head h2 { color: #fff; }
 .day-chip.red-day.on strong, .day-chip.red-day.on span { color: #ffd2cf; }
 /* K34: the month name is at least 16 px; it may reach over the next day's empty space. */
 .day-month { font-size: 1rem; overflow: visible; }
+/* K9: the top card says Nu or Nästa. K31: past its end time. */
+.worker-label { display: block; margin-bottom: 6px; font-weight: 700; color: var(--muted); }
+.worker-late { margin: 6px 0 0; color: var(--warn); font-weight: 600; }
+/* K10: the employee's windows have the same big buttons as the view; the main one is full width at the bottom. */
+.worker-form .dialog-foot { flex-direction: column-reverse; }
+.worker-form .dialog-foot .btn { width: 100%; min-height: 60px; font-size: 1.0625rem; }
+.big-choices { border: 0; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+.big-choices legend { padding: 0; margin-bottom: 8px; font-weight: 650; color: #425b63; }
+.big-choice { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; border: 1px solid #cbd6d3; border-radius: 12px; background: #fff; font-weight: 600; cursor: pointer; }
+.big-choice:has(input:checked) { border-color: var(--nav); box-shadow: inset 0 0 0 1px var(--nav); background: #eef3f2; }
+.big-choice input { width: 22px; height: 22px; min-height: 0; accent-color: var(--nav); flex-shrink: 0; }
+/* K11: for the employee, Ångra is a 60 px button. */
+#toast.big-undo .toast-undo { min-height: 60px; padding: 0 22px; font-size: 1.0625rem; }
