@@ -96,6 +96,7 @@
         if (w.notes !== undefined)
             need(objects(w.notes) && unique(w.notes.map(n => n.id)) && w.notes.every(n => uid(n.id) && ['customer', 'car'].includes(n.kind) && text(n.key) && n.key && text(n.label) && text(n.text) && n.text.trim() && n.text.length <= D.NOTE_MAX && typeof n.important === 'boolean' && text(n.at) && member(n.by) && (n.edited === undefined || (text(n.edited) && member(n.editedBy)))));
         need(unique(w.jobs.flatMap(j => j.photos.map(p => p.id))) && w.reminders.every(r => uid(r.id) && text(r.text) && date(r.date) && member(r.assignee) && typeof r.done === 'boolean' && (r.time === undefined || r.time === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(r.time)) && (!r.jobId || w.jobs.some(j => j.id === r.jobId))));
+        need(w.seenHints === undefined || (arr(w.seenHints) && w.seenHints.every(text)));
         need(w.presetsHidden === undefined || (arr(w.presetsHidden) && unique(w.presetsHidden) && w.presetsHidden.every(k => D.DEFAULT_PRESETS.some(p => p.key === k))));
         need(w.presetsCustom === undefined || (objects(w.presetsCustom) && unique(w.presetsCustom.map(c => c.id)) && w.presetsCustom.every(c => uid(c.id) && text(c.label) && c.label.trim() && c.label.length <= D.PRESET_LABEL_MAX && ['car', 'general'].includes(c.scope) && Object.hasOwn(D.PRESET_DAYS, c.days) && typeof c.days === 'number' && (c.time === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(c.time)))));
         need(Object.values(w.templates).every(v => arr(v) && v.every(text)));

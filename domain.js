@@ -1129,6 +1129,33 @@
         ensure((w.notes || []).some(n => n.id === id), 'Anteckningen finns inte.');
         w.notes = w.notes.filter(n => n.id !== id);
     }
+    /* Suggestions for "Att tänka på": only things that have happened, counted by fixed rules from this customer's jobs. No guessing and no judgement.
+       Nothing is saved until a lead says so, and an answered suggestion (saved or turned down) never comes back. */
+    const ASKS_READY = /(när|hur länge|hur lång tid)[^.!?]*(klar|färdig|hämta)|(blir|är)[^.!?]*\b(klar|färdig)/i;
+    const LATE_PAY_DAYS = 3;
+    const daysBetween = (from, to) => Math.round((new Date(to + 'T12:00:00') - new Date(from + 'T12:00:00')) / 86400000);
+    const monthOf = iso => { const d = new Date(iso + 'T12:00:00'), m = ['januari', 'februari', 'mars', 'april', 'maj', 'juni', 'juli', 'augusti', 'september', 'oktober', 'november', 'december'][d.getMonth()]; return d.getFullYear() === new Date().getFullYear() ? m : `${m} ${d.getFullYear()}`; };
+    const dayCount = n => n === 1 ? '1 dag' : n + ' dagar';
+    function noteHints(w, j) {
+        const cust = nameKey(j.customer);
+        if (!cust || closed(j))
+            return [];
+        const seen = new Set(w.seenHints || []), jobs = w.jobs.filter(x => nameKey(x.customer) === cust).sort((a, b) => b.created.localeCompare(a.created));
+        const past = jobs.filter(x => x.id !== j.id);
+        const late = past.filter(x => x.delivered && x.originalDue && x.delivered > x.originalDue).map(x => ({ id: 'late:' + x.id, text: `Jobbet i ${monthOf(x.delivered)} lämnades ut ${dayCount(daysBetween(x.originalDue, x.delivered))} efter utlovad dag.` }));
+        const paid = past.filter(x => x.invoice?.date).map(x => { const due = addDays(x.invoice.date, payDays(w)), over = daysBetween(due, x.paid?.date || day()); return over >= LATE_PAY_DAYS ? { id: 'paid:' + x.id, text: x.paid ? `Betalade fakturan ${dayCount(over)} efter förfallodagen (jobbet i ${monthOf(x.invoice.date)}).` : `Fakturan från ${dayText(x.invoice.date)} var inte betald i tid.` } : null; }).filter(Boolean);
+        const asked = jobs.map(x => { const n = messages(x).filter(m => m.from === 'customer' && ASKS_READY.test(m.text)).length; return n >= 2 ? { id: 'asked:' + x.id, text: `Frågade ${n} gånger när bilen blir klar (jobbet i ${monthOf(x.created)}).` } : null; }).filter(Boolean);
+        /* The newest of each kind, so one habit is not listed three times. Two at most keeps the box short. */
+        return [late, asked, paid].map(list => list.find(h => !seen.has(h.id))).filter(Boolean).slice(0, 2);
+    }
+    function answerHint(w, a, jid, hintId, keep) {
+        requireAdmin(w, a);
+        const j = scopedJob(w, jid), hint = noteHints(w, j).find(h => h.id === hintId);
+        ensure(hint, 'Förslaget finns inte längre.');
+        if (keep)
+            saveNote(w, a, jid, { kind: 'customer', text: hint.text, important: true });
+        w.seenHints = [...(w.seenHints || []), hint.id];
+    }
     /* Other jobs for the same car or the same customer, up to the day this job came in, newest first. */
     function earlierVisits(w, j) {
         const car = regKey(j.reg), cust = nameKey(j.customer);
@@ -1412,7 +1439,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { conflicts, clashText, unsetPaid, partLater, reminderPresets, presetList, savePreset, removePreset, restorePreset, DEFAULT_PRESETS, PRESET_DAYS, PRESET_LABEL_MAX, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_DAYS, PAY_DAYS_MAX, payDays, dueDay, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { noteHints, answerHint, conflicts, clashText, unsetPaid, partLater, reminderPresets, presetList, savePreset, removePreset, restorePreset, DEFAULT_PRESETS, PRESET_DAYS, PRESET_LABEL_MAX, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_DAYS, PAY_DAYS_MAX, payDays, dueDay, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

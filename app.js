@@ -1622,12 +1622,15 @@
     const noteAbout = n => n.kind === 'car' ? `Om bilen ${n.label}` : `Om kunden ${n.label}`;
     const JOB_END = { delivered: 'Utlämnad', invoiced: 'Fakturerad', closed: 'Avslutad utan reparation' };
     /* The notes marked to show at the top: a short reminder when the job opens. */
+    /* The box gathers what the workshop has written itself, and suggestions from earlier jobs that Tarek can keep or turn down. */
     function notesTop(j) {
-        const list = D.notesFor(w(), j).filter(n => n.important);
-        if (!list.length)
+        const list = D.notesFor(w(), j).filter(n => n.important), hints = D.noteHints(w(), j);
+        if (!list.length && !hints.length)
             return '';
-        const shown = list.slice(0, 3), more = list.length - shown.length;
-        return `<section class="job-notes" aria-labelledby="job-notes-title"><span class="job-notes-icon" aria-hidden="true">${ic('flag')}</span><div class="job-notes-text"><h2 id="job-notes-title">Att tänka på</h2><ul>${shown.map(n => `<li><strong>${esc(n.kind === 'car' ? 'Bilen' : D.addressee(j.customer))}:</strong> ${esc(D.preview(n.text, 200))}</li>`).join('')}</ul>${more ? `<button type="button" class="linkbtn" data-act="notes-open" data-id="${attr(j.id)}">${more === 1 ? 'En anteckning till' : more + ' anteckningar till'}</button>` : ''}</div></section>`;
+        const shown = list.slice(0, 3), more = list.length - shown.length, who = D.addressee(j.customer);
+        const own = shown.length ? `<ul>${shown.map(n => `<li><strong>${esc(n.kind === 'car' ? 'Bilen' : who)}:</strong> ${esc(D.preview(n.text, 200))}</li>`).join('')}</ul>${more ? `<button type="button" class="linkbtn" data-act="notes-open" data-id="${attr(j.id)}">${more === 1 ? 'En anteckning till' : more + ' anteckningar till'}</button>` : ''}` : '';
+        const ideas = hints.length ? `<div class="note-hints"><h3>Förslag från tidigare jobb</h3><ul>${hints.map(h => `<li><p><strong>${esc(who)}:</strong> ${esc(h.text)}</p><div class="hint-actions">${btn('Spara', 'hint-keep', { id: j.id, extra: h.id, class: 'small-btn' })}${btn('Visa inte igen', 'hint-drop', { id: j.id, extra: h.id, class: 'linkbtn' })}</div></li>`).join('')}</ul></div>` : '';
+        return `<section class="job-notes" aria-labelledby="job-notes-title"><span class="job-notes-icon" aria-hidden="true">${ic('flag')}</span><div class="job-notes-text"><h2 id="job-notes-title">Att tänka på</h2>${own}${ideas}</div></section>`;
     }
     function notesPart(j) {
         const notes = D.notesFor(w(), j), visits = D.earlierVisits(w(), j), same = x => D.regKey(x.reg) === D.regKey(j.reg);
@@ -1996,6 +1999,10 @@
             switch (act) {
                 case 'cust-reply':
                     customerReply(j);
+                    break;
+                case 'hint-keep':
+                case 'hint-drop':
+                    mutate((cw, a) => D.answerHint(cw, a, id, extra, act === 'hint-keep'), act === 'hint-keep' ? 'Sparad som anteckning.' : 'Förslaget visas inte igen.');
                     break;
                 case 'note-new':
                     noteDialog(j);

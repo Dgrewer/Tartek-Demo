@@ -109,6 +109,21 @@
         j.paid = { date: D.day(-220), how: 'invoice' };
         j.share.sent = at(-240, 10, 5);
         j.history[0].at = at(-240, 10, 0);
+        /* David had the Ford in during the summer. It was late, and he asked twice when it would be ready. */
+        j = order('ford-old', 'VWX 222', 'Ford Focus', 'David Håkansson', 'Byte av backspegel och lackering.', -196, 'invoiced');
+        task(j, 'fo-paint', 'Lackera backspegeln', 'paint', 'a-samir', { approved: priv, status: 'done', offset: -193 });
+        j.created = D.day(-200);
+        j.originalDue = j.due;
+        j.followup = j.due;
+        j.delivered = D.day(-192);
+        j.qc = true;
+        j.labor = 1800;
+        j.material = 900;
+        j.invoice = { ref: 'Faktura 1051 (demo)', date: D.day(-192) };
+        j.paid = { date: D.day(-185), how: 'invoice' };
+        j.share.sent = at(-200, 9, 30);
+        j.history[0].at = at(-200, 9, 0);
+        j.messages = [['customer', 'Hej! När blir bilen klar?', -197, 8], ['workshop', 'Vi räknar med torsdag.', -197, 9], ['customer', 'Blir den klar idag?', -195, 14], ['workshop', 'Tyvärr inte, den blir försenad några dagar.', -195, 15]].map(([from, text, d, h], i) => ({ id: 'fo-m' + i, from, text, at: at(d, h, 0), ...(from === 'workshop' ? { by: 'owner-a' } : {}) }));
         w.jobs.reverse();
         /* What the workshop wants to remember about a customer or a car. Written in a matter-of-fact way, since a customer may ask to see it. */
         w.notes = [
