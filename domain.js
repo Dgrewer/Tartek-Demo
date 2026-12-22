@@ -1,7 +1,7 @@
 /* TarTek: shared domain rules. No company-specific names or demo data here. */
 (function (root) {
     'use strict';
-    const MODULES = Object.freeze({ core: { name: 'Grundplattform', templates: ['Allmänt arbete'] }, tyres: { name: 'Däck', templates: ['Hjulskifte', 'Däckreparation', 'Balansering'] }, mechanic: { name: 'Mekanik', templates: ['Felsökning', 'Service', 'Återmontering'] }, body: { name: 'Kaross', templates: ['Riktning', 'Plåtarbete', 'Skadebedömning'] }, paint: { name: 'Lackering', templates: ['Lackförberedelse', 'Lackering'] }, insurance: { name: 'Försäkringshantering', templates: [] } });
+    const MODULES = Object.freeze({ core: { name: 'Allmänt', templates: ['Allmänt arbete'] }, tyres: { name: 'Däck', templates: ['Hjulskifte', 'Däckreparation', 'Balansering'] }, mechanic: { name: 'Mekanik', templates: ['Felsökning', 'Service', 'Återmontering'] }, body: { name: 'Kaross', templates: ['Riktning', 'Plåtarbete', 'Skadebedömning'] }, paint: { name: 'Lackering', templates: ['Lackförberedelse', 'Lackering'] }, insurance: { name: 'Försäkringshantering', templates: [] } });
     /* The three go-aheads, named by what they allow: the work may be done, it will be paid, it is ordered. */
     const LABEL = { action: 'Får göras', payment: 'Betalning', order: 'Beställning' };
     const CAR_COLORS = Object.freeze({
@@ -479,7 +479,9 @@
     const actions = w => [...w.jobs.flatMap(j => jobActions(w, j)), ...noticeActions(w), ...w.reminders.filter(r => !r.done).map(r => ({ jobId: r.jobId || '', reminderId: r.id, type: 'reminder', text: r.text, detail: 'Påminnelse', priority: r.date <= day() ? 93 : 55, date: r.date, who: member(w, r.assignee)?.name || owner(w).name }))].sort((a, b) => b.priority - a.priority || a.date.localeCompare(b.date));
     function metrics(w) { return { active: w.jobs.filter(j => !closed(j)).length, today: w.jobs.filter(j => !closed(j) && j.due === day()).length, urgent: actions(w).filter(x => x.priority >= 75 && x.date <= day()).length, insurance: w.jobs.filter(j => !closed(j) && j.tasks.some(t => !finished(t) && t.payer === 'insurance' && approval(w, j, t).code !== 'go')).length, invoice: w.jobs.filter(needsInvoice).length, unpaid: w.jobs.filter(unpaid).length }; }
     function toggleModule(w, a, id, enabled) { requireAdmin(w, a); ensure(id !== 'core' && Object.hasOwn(MODULES, id), 'Okänd modul.'); if (!enabled) {
-        ensure(!w.jobs.some(j => (id === 'insurance' ? (!['invoiced', 'closed'].includes(j.stage) && (j.case || j.tasks.some(t => t.payer === 'insurance' && !finished(t)))) : !closed(j) && j.tasks.some(t => t.area === id && !finished(t)))), 'Det finns öppna jobb som behöver modulen. Avsluta dem först.');
+        /* K19: name the jobs, and say when it can be turned off. */
+        const busy = w.jobs.filter(j => (id === 'insurance' ? (!['invoiced', 'closed'].includes(j.stage) && (j.case || j.tasks.some(t => t.payer === 'insurance' && !finished(t)))) : !closed(j) && j.tasks.some(t => t.area === id && !finished(t))));
+        ensure(!busy.length, `${MODULES[id].name} används i ${busy.length === 1 ? 'ett öppet jobb' : busy.length + ' öppna jobb'} (${busy.slice(0, 3).map(j => j.reg).join(', ')}${busy.length > 3 ? ' med flera' : ''}). Du kan stänga av det när ${busy.length === 1 ? 'jobbet är klart' : 'de är klara'}.`);
         w.modules = w.modules.filter(x => x !== id);
     }
     else if (!w.modules.includes(id))

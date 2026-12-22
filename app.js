@@ -2,7 +2,7 @@
     'use strict';
     const D = TarTekDomain, S = TarTekStorage, app = document.querySelector('#app'), modal = document.querySelector('#modal');
     const showComponents = new URLSearchParams(location.search).get('vy') === 'komponenter';
-    let state = showComponents ? TarTekSeed() : S.read() || TarTekSeed(), view = 'overview', role = 'admin', employee = '', jobId = '', query = '', filter = 'all', assigneeFilter = 'all', split = false, planDate = D.day(), chat = [], chatSuggestion = null, modalHandler = null, toastTimer, photoURLs = [];
+    let state = showComponents ? TarTekSeed() : S.read() || TarTekSeed(), view = 'overview', settingKey = '', role = 'admin', employee = '', jobId = '', query = '', filter = 'all', assigneeFilter = 'all', split = false, planDate = D.day(), chat = [], chatSuggestion = null, modalHandler = null, toastTimer, photoURLs = [];
     const usable = s => Array.isArray(s?.workspaces) && s.workspaces.some(w => w.id === s.active) && s.workspaces.every(w => Array.isArray(w.members) && w.members.some(m => m.role === 'admin') && Array.isArray(w.jobs) && Array.isArray(w.modules) && Array.isArray(w.reminders) && Array.isArray(w.resources) && w.settings);
     if (!usable(state)) {
         S.useMemory('Tidigare data har en okänd struktur. De har inte skrivits över. Du använder en tillfällig demo.');
@@ -98,7 +98,7 @@
         toast(e.message, true);
         return undefined;
     } }
-    function setView(v) { view = v; jobId = ''; render(); window.scrollTo(0, 0); }
+    function setView(v) { view = v; jobId = ''; settingKey = ''; render(); window.scrollTo(0, 0); }
     /* In the demo you switch between leads too. The one chosen must still be a lead in this workspace, or it falls back to the owner. */
     let lead = '';
     const leadId = () => { const m = D.member(w(), lead); return m?.role === 'admin' ? m.id : D.owner(w()).id; };
@@ -111,18 +111,18 @@
        The phone's back gesture, swipe back in Safari and the custom edge swipe all go back the same way: a window closes first, then the page before. */
     const SUB_VIEWS = ['job', 'settings', 'assistant', 'reminders'];
     let closeFromPop = false, skipPop = 0, pushAfterBack = false;
-    const navState = () => ({ tartek: true, view, jobId, depth: history.state?.depth || 0 });
+    const navState = () => ({ tartek: true, view, jobId, sub: settingKey, depth: history.state?.depth || 0 });
     function track() {
         if (showComponents || onCustomerPage())
             return;
         const s = history.state;
         if (!s?.tartek) { history.replaceState(navState(), ''); return; }
-        if (s.modal || skipPop || (s.view === view && s.jobId === jobId))
+        if (s.modal || skipPop || (s.view === view && s.jobId === jobId && (s.sub || '') === settingKey))
             return;
         if (SUB_VIEWS.includes(view))
-            history.pushState({ tartek: true, view, jobId, depth: (s.depth || 0) + 1, from: { view: s.view, jobId: s.jobId } }, '');
+            history.pushState({ tartek: true, view, jobId, sub: settingKey, depth: (s.depth || 0) + 1, from: { view: s.view, jobId: s.jobId, sub: s.sub || '' } }, '');
         else
-            history.replaceState({ tartek: true, view, jobId, depth: s.depth || 0 }, '');
+            history.replaceState({ tartek: true, view, jobId, sub: settingKey, depth: s.depth || 0 }, '');
     }
     function pushModalEntry() {
         if (showComponents)
@@ -160,7 +160,7 @@
         state.active = old;
         toast('Kunde inte spara arbetsplats.', true);
         return;
-    } role = 'admin'; lead = ''; employee = ''; query = ''; filter = 'all'; assigneeFilter = 'all'; chat = []; chatSuggestion = null; planDate = D.day(); setView('overview'); }
+    } role = 'admin'; settingKey = ''; lead = ''; employee = ''; query = ''; filter = 'all'; assigneeFilter = 'all'; chat = []; chatSuggestion = null; planDate = D.day(); setView('overview'); }
     function changeRole(value) { const m = D.member(w(), value); if (value === 'admin' || m?.role === 'admin') {
         role = 'admin';
         lead = m?.id || '';
@@ -379,9 +379,9 @@
     function dueDialog(j) { showModal('Ändra utlämningsdag', `<p class="small muted" style="margin-bottom:12px">${esc(j.car)} · ${esc(j.reg)}. Den ursprungligt utlovade dagen sparas i historiken.</p>${fields([field('Ny utlämningsdag', input('due', j.due, 'date', `required min="${D.day()}"`)), field('Varför flyttas den?', textArea('reason', '', 'required maxlength="300"'), true)])}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const x = D.scopedJob(cw, j.id); D.ensure(!D.closed(x), 'Jobbet är avslutat.'); const due = formValue(fd, 'due'), reason = formValue(fd, 'reason'); D.ensure(due && due >= D.day() && reason, 'Ange en dag från och med idag och en orsak.'); const old = x.due; x.due = due; D.note(cw, x, a, `Utlämning flyttad ${old} → ${due}. ${reason}`); D.jobChanged(cw, a, x, `Lämnas ut ${D.relDay(due)} i stället för ${D.relDay(old)}. ${reason}`); }, 'Utlämningsdagen är ändrad. Övriga hinder gäller fortfarande.')); }
     let beforeMore = null;
     function moreView() {
-        const links = role === 'admin' ? [['nav', 'assistant', 'Assistent', 'spark', `Fråga om läget eller skapa en påminnelse. Håll in ${smallScreen() ? 'loggan eller menyraden' : 'loggan'} för att fråga direkt.`], ['nav', 'reminders', 'Påminnelser', 'bell', 'Sådant du vill bli påmind om, med eller utan klockslag.'], ['nav', 'settings', 'Inställningar', 'settings', 'Företag, områden, medarbetare och säkerhetskopia.']] : [];
+        const links = role === 'admin' ? [['nav', 'assistant', 'Assistent', 'spark', `Fråga om läget eller skapa en påminnelse. Håll in ${smallScreen() ? 'loggan eller menyraden' : 'loggan'} för att fråga direkt.`], ['nav', 'reminders', 'Påminnelser', 'bell', 'Sådant du vill bli påmind om, med eller utan klockslag.'], ['nav', 'settings', 'Inställningar', 'settings', 'Företag, arbetsområden, personal och säkerhetskopia.']] : [];
         const splitButton = role === 'admin' && w().members.some(m => m.role === 'employee' && !m.noApp) ? `<div class="full split-toggle">${btn(split ? 'Stäng delad vy' : 'Visa delad vy', 'split', { icon: 'layout' })}</div>` : '';
-        return `<div class="page-head"><div><h1>Mer</h1></div></div>${links.length ? `<div class="panel today-list more-links">${links.map(([act, v, n, i, help]) => { const t = performance.now() - moreSweepAt, sweeping = v === 'assistant' && t < SPIN_MS; return `<button type="button" class="side-row${sweeping ? ' sweep' : ''}"${sweeping ? ` style="--spin-delay:-${Math.round(t)}ms"` : ''} data-act="${act}" data-extra="${v}">${ic(i)}<span class="line-main"><strong class="todo">${n}</strong><span class="why">${help}</span></span>${ic('chev')}</button>`; }).join('')}</div>` : ''}<section class="more-demo"><h2>Demo</h2><div class="panel panel-pad form-grid"><label class="field">Arbetsplats${workspaceSelect()}</label><label class="field">Visa som${roleSelect()}</label>${splitButton}<p class="why full">Fiktiv lokal demo. Ingen inloggning och ingen synk mellan enheter.</p></div></section>`;
+        return `<div class="page-head"><div><h1>Mer</h1></div></div>${links.length ? `<div class="panel today-list more-links">${links.map(([act, v, n, i, help]) => { const t = performance.now() - moreSweepAt, sweeping = v === 'assistant' && t < SPIN_MS; return `<button type="button" class="side-row${sweeping ? ' sweep' : ''}"${sweeping ? ` style="--spin-delay:-${Math.round(t)}ms"` : ''} data-act="${act}" data-extra="${v}">${ic(i)}<span class="line-main"><strong class="todo">${n}</strong><span class="why">${help}</span></span>${ic('chev')}</button>`; }).join('')}</div>` : ''}<section class="more-demo"><h2>Demo</h2><div class="panel panel-pad form-grid"><label class="field">Arbetsplats${workspaceSelect()}</label>${role === 'admin' ? `<div class="full">${btn('Ny arbetsplats', 'new-workspace', { icon: 'plus' })}</div>` : ''}<label class="field">Visa som${roleSelect()}</label>${splitButton}<p class="why full">Fiktiv lokal demo. Ingen inloggning och ingen synk mellan enheter.</p></div></section>`;
     }
     /* V3 Jobb (bild 1): grouped by the same status as in every other view, one row per car. */
     const JOB_GROUPS = ['stopped', 'waiting', 'ready', 'running', 'done'];
@@ -730,7 +730,35 @@
         const lead = pre.assignee ? `Välj momentet som ${esc(name(pre.assignee))} ska göra ${esc(D.relDay(pre.date))} kl ${esc(pre.time)}.` : 'Välj momentet du vill planera.';
         showModal('Planera moment', all.length ? `<p class="small muted" style="margin-bottom:10px">${lead}</p>${groups.map(([title, l]) => `<section class="pick-group"><h3>${esc(title)} <span class="count">${l.length}</span></h3><div class="pick-list">${l.sort(byTime).map(rowOf).join('')}</div></section>`).join('')}` : '<p>Det finns inga öppna moment att planera.</p>', null, '', { cls: 'pick-form' });
     }
-    function settingsView() { const cw = w(); return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Inställningar</h1><p>Det du ändrar här gäller hela arbetsplatsen.</p></div>${btn('Ny arbetsplats', 'new-workspace', { class: 'primary', icon: 'plus' })}</div><div class="settings-grid"><section class="panel panel-pad"><div class="queue-head"><h2>Företagsprofil</h2>${btn('Ändra', 'profile', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Företag', cw.name], ['Ägare', D.fullName(D.owner(cw))], ['Kontakt', cw.contact], ['Aktiva arbetsområden', cw.modules.filter(x => x !== 'insurance').map(areaName).join(', ') || 'Grundplattform']])}<p class="muted small">Arbetsplatserna hålls isär i demon. Det finns ingen riktig inloggning eller behörighet än.</p></section><section class="panel panel-pad"><h2>Verksamhetsområden</h2><p class="small muted" style="margin:8px 0">Välj vad ni arbetar med. Allt hamnar på samma jobb och på Idag.</p>${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => `<label class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${id === 'insurance' ? 'Besked och finansiering' : esc(m.templates.join(', '))}</span></span><input type="checkbox" class="switch" data-change="module" data-extra="${id}" ${cw.modules.includes(id) ? 'checked' : ''} aria-label="Aktivera ${attr(m.name)}"></label>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Personal</h2>${btn('Lägg till', 'new-member', { class: 'smallbtn', icon: 'plus' })}</div>${cw.members.map(m => `<div class="setting-row"><span><strong>${esc(D.fullName(m))}</strong><br><span class="small muted">${m.id === D.owner(cw).id ? 'Ägare · arbetsledare' : m.role === 'admin' ? 'Arbetsledare' : m.noApp ? 'Medarbetare · utan app' : 'Medarbetare'}</span></span>${m.role !== 'admin' || D.isOwner(cw, actor()) || m.id === actor().id ? btn('Ändra', 'edit-member', { id: m.id, class: 'smallbtn', icon: 'edit' }) : ''}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Momentmallar & resurser</h2>${btn('Resurs', 'new-resource', { class: 'smallbtn', icon: 'plus' })}</div>${['core', ...cw.modules.filter(x => x !== 'insurance')].map(id => `<div class="setting-row"><span><strong>${areaName(id)}</strong><br><span class="small muted">${esc((cw.templates[id] || D.MODULES[id].templates).join(', '))}</span></span>${btn('Mallar', 'templates', { id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}${cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core').map(r => `<div class="setting-row"><span><strong>${esc(r.name)}</strong><br><span class="small muted">Resurs · ${esc(areaName(r.area))}</span></span>${btn('Ändra', 'edit-resource', { id: r.id, class: 'smallbtn', icon: 'edit' })}</div>`).join('')}</section><section class="panel panel-pad"><div class="queue-head"><h2>Prisgrund för nya jobb</h2>${btn('Ändra', 'defaults', { class: 'smallbtn', icon: 'edit' })}</div>${detailList([['Exempelgräns', cw.settings.percent + ' %'], ['Högsta tillägg', money(cw.settings.cap)], ['Avtalsreferens', cw.settings.terms], ['Betalningsvillkor', D.payDays(cw) + ' dagar']])}<p class="small muted">Sparade order ändras inte retroaktivt. Kontrollera faktisk avtalsgrund före skarp drift.</p></section><section class="panel panel-pad"><div class="queue-head"><h2>Flytta in jobb från Excel</h2>${btn('Läs in', 'jobs-import', { class: 'smallbtn', icon: 'upload' })}</div><p class="small muted">Har ni pågående jobb i Excel eller en CSV-fil? Läs in dem, så blir varje rad ett jobb som utkast. Du ser allt innan något sparas.</p></section><section class="panel panel-pad"><h2>Demodata & säkerhetskopia</h2><p class="small muted" style="margin:9px 0 13px">Endast den här arbetsplatsen, inklusive lokalt sparade bilder. Ingen synk eller garanterad beständighet.</p><div class="btn-row">${btn('Exportera', 'export', { icon: 'download', class: 'smallbtn' })}${btn('Importera', 'import', { icon: 'upload', class: 'smallbtn' })}${btn('Återställ demo', 'reset', { icon: 'refresh', class: 'danger smallbtn' })}</div></section></div>`; }
+    /* K15: Inställningar is a short list. Each row opens its own page with the back arrow, the phone's back gesture and the browser's back button. */
+    const SETTING_PAGES = { company: 'Företag', areas: 'Arbetsområden', people: 'Personal', templates: 'Momentmallar', resources: 'Resurser', prices: 'Prisgrund för nya jobb', import: 'Läs in jobb från Excel', backup: 'Säkerhetskopia och demodata' };
+    function settingsView() { const cw = w(); if (SETTING_PAGES[settingKey]) return settingPage(cw, settingKey);
+        const active = cw.modules.filter(x => x !== 'insurance').map(areaName), ins = cw.modules.includes('insurance'), shown = cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core');
+        const rows = [
+            ['company', 'house', [cw.name, D.fullName(D.owner(cw))].filter(Boolean).join(' · ')],
+            ['areas', 'tool', [active.join(', ') || areaName('core'), ins ? 'försäkringar' : ''].filter(Boolean).join(' och ')],
+            ['people', 'users', cw.members.length === 1 ? '1 person' : cw.members.length + ' personer'],
+            ['templates', 'note', 'Färdiga namn på moment för varje arbetsområde.'],
+            ['resources', 'box', shown.length ? shown.map(r => r.name).slice(0, 3).join(', ') + (shown.length > 3 ? ` och ${shown.length - 3} till` : '') : 'Inga resurser än.'],
+            ['prices', 'invoice', `${cw.settings.percent} %, högst ${money(cw.settings.cap)}, betalning inom ${D.payDays(cw)} dagar`],
+            ['import', 'upload', 'Har ni pågående jobb i Excel? Läs in dem här.'],
+            ['backup', 'download', 'Spara en kopia eller börja om med demodata.']];
+        return `<button type="button" class="back" data-act="back" data-extra="more">${ic('back')} Mer</button><div class="page-head"><div><h1>Inställningar</h1><p>Det du ändrar här gäller hela arbetsplatsen.</p></div></div><div class="panel today-list settings-list">${rows.map(([k, i, sub]) => `<button type="button" class="side-row" data-act="setting-open" data-extra="${k}">${ic(i)}<span class="line-main"><strong class="todo">${SETTING_PAGES[k]}</strong><span class="why">${esc(sub)}</span></span>${ic('chev')}</button>`).join('')}</div>`; }
+    function settingPage(cw, k) {
+        const head = (extra = '', lead = '') => `<button type="button" class="back" data-act="setting-back">${ic('back')} Inställningar</button><div class="page-head"><div><h1>${SETTING_PAGES[k]}</h1>${lead ? `<p>${lead}</p>` : ''}</div>${extra}</div>`;
+        const row = (main, sub, action = '') => `<div class="setting-row"><span><strong>${esc(main)}</strong>${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ''}</span>${action}</div>`;
+        let body = '';
+        if (k === 'company') body = head(btn('Ändra', 'profile', { icon: 'edit' })) + `<section class="panel panel-pad setting-page">${detailList([['Företag', cw.name], ['Ägare', D.fullName(D.owner(cw))], ['Kontakt', cw.contact || 'Inte ifyllt']])}<p class="muted small">Arbetsplatserna hålls isär i demon. Det finns ingen riktig inloggning eller behörighet än.</p></section>`;
+        if (k === 'areas') body = head('', 'Välj vad ni arbetar med. Allt hamnar på samma jobb och på Idag.') + `<section class="panel panel-pad setting-page">${row(areaName('core'), 'Finns alltid med: ' + (cw.templates.core || D.MODULES.core.templates).join(', '))}${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => `<label class="setting-row"><span><strong>${esc(m.name)}</strong><br><span class="small muted">${id === 'insurance' ? 'Besked och betalning från försäkringsbolag' : esc((cw.templates[id] || m.templates).join(', '))}</span></span><input type="checkbox" class="switch" data-change="module" data-extra="${id}" ${cw.modules.includes(id) ? 'checked' : ''} aria-label="Aktivera ${attr(m.name)}"></label>`).join('')}</section>`;
+        if (k === 'people') body = head(btn('Lägg till', 'new-member', { icon: 'plus' })) + `<section class="panel panel-pad setting-page">${cw.members.map(m => row(D.fullName(m), m.id === D.owner(cw).id ? 'Ägare · arbetsledare' : m.role === 'admin' ? 'Arbetsledare' : m.noApp ? 'Medarbetare · utan app' : 'Medarbetare', m.role !== 'admin' || D.isOwner(cw, actor()) || m.id === actor().id ? btn('Ändra', 'edit-member', { id: m.id, class: 'smallbtn', icon: 'edit' }) : '')).join('')}</section>`;
+        /* K20: templates are a list per area, with add and remove. */
+        if (k === 'templates') body = head('', 'Namnen du väljer bland när du lägger till ett moment.') + ['core', ...cw.modules.filter(x => x !== 'insurance')].map(id => { const list = cw.templates[id] || D.MODULES[id].templates; return `<section class="panel panel-pad setting-page tpl-group"><h2>${esc(areaName(id))}</h2><ul class="tpl-list">${list.map((n, i) => `<li><span>${esc(n)}</span>${list.length > 1 ? `<button type="button" class="iconbtn" data-act="tpl-remove" data-id="${id}" data-extra="${i}" aria-label="Ta bort ${attr(n)}">${ic('trash')}</button>` : ''}</li>`).join('')}</ul>${btn('Lägg till mall', 'tpl-add', { id, class: 'smallbtn', icon: 'plus' })}</section>`; }).join('');
+        if (k === 'resources') { const shown = cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core'); body = head(btn('Lägg till', 'new-resource', { icon: 'plus' }), 'Det som bara kan användas av ett moment åt gången, till exempel en lackbox eller en lyft.') + `<section class="panel panel-pad setting-page">${shown.length ? shown.map(r => row(r.name, areaName(r.area), btn('Ändra', 'edit-resource', { id: r.id, class: 'smallbtn', icon: 'edit' }))).join('') : '<p class="muted">Inga resurser än.</p>'}</section>`; }
+        /* K17: the same words as in the window, and what each number does. */
+        if (k === 'prices') body = head(btn('Ändra', 'defaults', { icon: 'edit' }), 'Gäller jobb som läggs upp efter ändringen. Jobb som redan finns ändras inte.') + `<section class="panel panel-pad setting-page">${detailList([['Får bli dyrare med', cw.settings.percent + ' %'], ['Dock högst', money(cw.settings.cap)], ['Avtal', cw.settings.terms], ['Betalning inom', D.payDays(cw) + ' dagar']])}<p class="small muted">Vid ungefärligt pris får jobbet bli så här mycket dyrare innan kunden måste säga ja igen. Kontrollera siffrorna mot era avtal innan appen används på riktigt.</p></section>`;
+        if (k === 'import') body = head('', 'Har ni pågående jobb i Excel eller en CSV-fil? Läs in dem, så blir varje rad ett jobb som utkast. Du ser allt innan något sparas.') + `<section class="panel panel-pad setting-page">${btn('Läs in jobb', 'jobs-import', { class: 'primary', icon: 'upload' })}</section>`;
+        if (k === 'backup') body = head('', 'Gäller bara den här arbetsplatsen, med bilderna som sparats i den här webbläsaren. Ingen synk och ingen garanti att data finns kvar.') + `<section class="panel panel-pad setting-page"><h2>Kopia av arbetsplatsen</h2><p class="small muted">Spara en fil med allt, eller läs in en fil du sparat tidigare.</p><div class="btn-row">${btn('Exportera', 'export', { icon: 'download' })}${btn('Importera', 'import', { icon: 'upload' })}</div></section><section class="panel panel-pad setting-page"><h2>Återställ demodata</h2><p class="small muted">Tar bort dina ändringar i den här arbetsplatsen och lägger tillbaka demodata.</p>${btn('Återställ demodata', 'reset', { icon: 'refresh', class: 'danger' })}</section>`;
+        return body; }
     /* The assistant: questions in your own words, typed or spoken. Answers come from the workspace in the app. */
     /* A list answer: the lead in bold, then one row per thing. A row with a car opens the car. Five rows show at first, the rest behind Visa alla. */
     const CHAT_ROWS = 5;
@@ -901,7 +929,7 @@
        data-list keeps a list where the choices change with another field, so the field does not change shape under the finger. */
     const CHOICE = { count: 7, total: 60, each: 16 };
     /* Names that become choices (people and resources) are kept short enough to be buttons. */
-    const NAME_HELP = `Högst ${CHOICE.each} tecken (max bredd för appens knappar).`;
+    const NAME_HELP = `Högst ${CHOICE.each} tecken, så att namnet får plats på knapparna.`;
     const shortName = (key, value = '') => input(key, value, 'text', `required maxlength="${CHOICE.each}"`);
     /* The owner's name: first and last name on one line. Only the first name is shown in the app. */
     const OWNER_HELP = 'Skriv för- och efternamn. I appen visas bara förnamnet.';
@@ -942,7 +970,7 @@
         modal.classList.toggle('alarm-dialog', !!opts.alarm);
         if (!opts.cls)
             answerContext = null;
-        document.querySelector('#modal-content').innerHTML = `<div class="dialog-head"><h2 id="modal-title">${opts.head || esc(title)}</h2>${opts.locked ? '' : `<button type="button" class="iconbtn" data-act="close-modal" aria-label="Stäng">${ic('close')}</button>`}</div><form id="dialog-form" class="dialog-body ${opts.cls || ''}">${body}<div class="form-error" role="alert"></div>${opts.foot || `<div class="dialog-foot">${btn('Avbryt', 'close-modal', { class: 'ghost' })}${handler ? `<button type="submit" class="btn primary">${esc(submit)}</button>` : ''}</div>`}</form>`;
+        document.querySelector('#modal-content').innerHTML = `<div class="dialog-head"><h2 id="modal-title">${opts.head || esc(title)}</h2>${opts.locked ? '' : `<button type="button" class="iconbtn" data-act="close-modal" aria-label="Stäng">${ic('close')}</button>`}</div><form id="dialog-form" class="dialog-body ${opts.cls || ''}">${body}<div class="form-error" role="alert"></div>${opts.foot || `<div class="dialog-foot">${btn('Avbryt', 'close-modal', { class: 'ghost' })}${handler ? `<button type="submit" class="btn ${opts.danger ? 'danger-solid' : 'primary'}">${esc(submit)}</button>` : ''}</div>`}</form>`;
         if (!modal.open) {
             modal.showModal();
             pushModalEntry();
@@ -1253,11 +1281,20 @@
     modal.addEventListener('close', () => { if (!modal.classList.contains('alarm-dialog')) return; modal.classList.remove('alarm-dialog'); const now = Date.now(); for (const r of D.dueAlarms(w(), leadId())) alarmQuiet.set(r.id, now + 15 * 60000); });
     setInterval(() => alarmCheck(), 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(alarmCheck, 400); });
-    function settingsDialog(act, id) { const cw = w(); if (act === 'new-workspace') {
-        showModal('Skapa arbetsplats', fields([field('Företagsnamn', input('name', '', 'text', 'required')), field('Ägarens namn', ownerName('person'), false, OWNER_HELP), field('Verksamhetsområden', `<div class="checkbox-list">${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => check('modules', id, m.name)).join('')}</div>`, true)]), fd => { let wid; formCommit((cw, a, cs) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && formValue(fd, 'person'), 'Ange namn.'); const next = D.createWorkspace(formValue(fd, 'name'), formValue(fd, 'person'), fd.getAll('modules')); wid = next.id; cs.workspaces.push(next); }); changeWorkspace(wid); }, 'Skapa arbetsplats');
+    function settingsDialog(act, id, extra) { const cw = w(); if (act === 'tpl-add') {
+        showModal('Ny mall · ' + areaName(id), field('Namn på momentet', input('name', '', 'text', 'required maxlength="60"'), true), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); D.ensure(id === 'core' || cw.modules.includes(id), 'Arbetsområdet är inte på.'); const n = formValue(fd, 'name'), list = cw.templates[id] || [...D.MODULES[id].templates]; D.ensure(n, 'Skriv ett namn.'); D.ensure(!list.some(x => x.toLowerCase() === n.toLowerCase()), 'Den mallen finns redan.'); cw.templates[id] = [...list, n]; }, 'Mallen är tillagd.'), 'Lägg till');
+        return;
+    } if (act === 'tpl-remove') {
+        const list = cw.templates[id] || D.MODULES[id].templates, i = Number(extra), n = list[i];
+        if (n === undefined || list.length < 2) return;
+        mutate((cw, a) => { D.requireAdmin(cw, a); cw.templates[id] = list.filter((_, x) => x !== i); }, `${n} är borttagen.`);
+        render();
+        return;
+    } if (act === 'new-workspace') {
+        showModal('Skapa arbetsplats', fields([field('Företagsnamn', input('name', '', 'text', 'required')), field('Ägarens namn', ownerName('person'), false, OWNER_HELP), field('Arbetsområden', `<div class="checkbox-list full-list">${Object.entries(D.MODULES).filter(([id]) => id !== 'core').map(([id, m]) => check('modules', id, m.name)).join('')}</div>`, true)]), fd => { let wid; formCommit((cw, a, cs) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && formValue(fd, 'person'), 'Ange namn.'); const next = D.createWorkspace(formValue(fd, 'name'), formValue(fd, 'person'), fd.getAll('modules')); wid = next.id; cs.workspaces.push(next); }); changeWorkspace(wid); }, 'Skapa arbetsplats');
         return;
     } if (act === 'profile') {
-        showModal('Företagsprofil', fields([field('Företagsnamn', input('name', cw.name, 'text', 'required')), field('Ägare', ownerName('person', D.fullName(D.owner(cw))), false, OWNER_HELP), field('Kontakt / ort', input('contact', cw.contact), true)]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && formValue(fd, 'person'), 'Ange namn.'); cw.name = formValue(fd, 'name'); D.setFullName(D.owner(cw), formValue(fd, 'person')); cw.contact = formValue(fd, 'contact'); }));
+        showModal('Företag', fields([field('Företagsnamn', input('name', cw.name, 'text', 'required')), field('Ägare', ownerName('person', D.fullName(D.owner(cw))), false, OWNER_HELP), field('Kontakt', input('contact', cw.contact), true, 'Till exempel ort och telefonnummer.')]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); D.ensure(formValue(fd, 'name') && formValue(fd, 'person'), 'Ange namn.'); cw.name = formValue(fd, 'name'); D.setFullName(D.owner(cw), formValue(fd, 'person')); cw.contact = formValue(fd, 'contact'); }));
         return;
     } if (act === 'new-member' || act === 'edit-member') {
         const m = cw.members.find(x => x.id === id), boss = D.isOwner(cw, actor()), isOwnerRow = m && m.id === D.owner(cw).id, roleNow = m?.role || 'employee';
@@ -1289,7 +1326,7 @@
         showModal('Momentmallar · ' + areaName(id), fields([field('En mall per rad', textArea('templates', (cw.templates[id] || D.MODULES[id].templates).join('\n'), 'required'), true)]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); D.ensure(id === 'core' || cw.modules.includes(id), 'Området är inte aktivt.'); cw.templates[id] = formValue(fd, 'templates').split('\n').map(s => s.trim()).filter(Boolean); }));
         return;
     } if (act === 'defaults') {
-        showModal('Prisgrund för nya order', fields([field('Exempelgräns (%)', input('percent', cw.settings.percent, 'number', 'required min="0" max="100"')), field('Högsta övermarginal (kr)', input('cap', cw.settings.cap, 'number', 'required min="0"')), field('Avtalsreferens', input('terms', cw.settings.terms, 'text', 'required'), true), field('Betalningsvillkor (dagar)', input('payDays', D.payDays(cw), 'number', `required min="1" max="${D.PAY_DAYS_MAX}" step="1"`), true, 'Appen frågar om betalningen dagen efter att fakturan har förfallit.')]), fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const payDays = Number(fd.get('payDays')); D.ensure(Number.isInteger(payDays) && payDays >= 1 && payDays <= D.PAY_DAYS_MAX, `Ange 1–${D.PAY_DAYS_MAX} dagar.`); cw.settings = { percent: Number(fd.get('percent')), cap: Number(fd.get('cap')), terms: formValue(fd, 'terms'), payDays }; }));
+        showModal('Prisgrund för nya jobb', `<p class="small muted" style="margin-bottom:12px">Gäller jobb som läggs upp efter ändringen.</p>${fields([field('Får bli dyrare med (%)', input('percent', cw.settings.percent, 'number', 'required min="0" max="100"'), false, 'Vid ungefärligt pris. 15 % av 10 000 kr är 1 500 kr.'), field('Dock högst (kr)', input('cap', cw.settings.cap, 'number', 'required min="0"'), false, 'Taket, hur hög procenten än blir.'), field('Avtal', input('terms', cw.settings.terms, 'text', 'required'), true, 'Vilket avtal eller vilka villkor som gäller.'), field('Betalning inom (dagar)', input('payDays', D.payDays(cw), 'number', `required min="1" max="${D.PAY_DAYS_MAX}" step="1"`), true, 'Appen frågar om betalningen dagen efter att fakturan har förfallit.')])}`, fd => formCommit((cw, a) => { D.requireAdmin(cw, a); const payDays = Number(fd.get('payDays')); D.ensure(Number.isInteger(payDays) && payDays >= 1 && payDays <= D.PAY_DAYS_MAX, `Ange 1–${D.PAY_DAYS_MAX} dagar.`); cw.settings = { percent: Number(fd.get('percent')), cap: Number(fd.get('cap')), terms: formValue(fd, 'terms'), payDays }; }));
     } }
     async function copyText(text) { try {
         await navigator.clipboard.writeText(text);
@@ -1310,7 +1347,7 @@
     let importCtx = null;
     function importDialog() {
         const tpl = 'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFF' + IMPORT_TEMPLATE);
-        showModal('Importera jobb från Excel', `<p class="muted" style="margin-bottom:12px">Välj en Excel-fil (.xlsx) eller en CSV-fil. Första raden ska ha rubriker, till exempel Regnr, Bilmodell, Kund, Mobil, Vad ska göras och Lämnas ut. Varje rad blir ett jobb som utkast.</p>${field('Fil', '<input type="file" name="file" accept=".xlsx,.csv,.txt,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>', true)}<p class="why">Använd bara fiktiva uppgifter i demon. <a href="${attr(tpl)}" download="tartek-mall.csv">Ladda ner en mall</a></p>`, async fd => {
+        showModal('Läs in jobb från Excel', `<p class="muted" style="margin-bottom:12px">Välj en Excel-fil (.xlsx) eller en CSV-fil. Första raden ska ha rubriker, till exempel Regnr, Bilmodell, Kund, Mobil, Vad ska göras och Lämnas ut. Varje rad blir ett jobb som utkast.</p>${field('Fil', '<input type="file" name="file" accept=".xlsx,.csv,.txt,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>', true)}<p class="why">Använd bara fiktiva uppgifter i demon. <a href="${attr(tpl)}" download="tartek-mall.csv">Ladda ner en mall</a></p>`, async fd => {
             const f = fd.get('file');
             D.ensure(f && f.size, 'Välj en fil.');
             D.ensure(f.size < 5000000, 'Filen är för stor. Högst 5 MB.');
@@ -1319,7 +1356,7 @@
             importCtx = { rows, name: f.name, map: D.guessColumns(rows[0]) };
             /* Step 2 opens once this dialog has closed, so the close does not clear the new dialog's handler. */
             modal.addEventListener('close', () => setTimeout(importPreview), { once: true });
-        }, 'Läs filen');
+        }, 'Läs in filen');
     }
     function importBody() {
         const { rows, map } = importCtx, plan = D.importPlan(w(), rows, map), n = plan.add.length;
@@ -1334,7 +1371,7 @@
         const { rows, name, map } = importCtx, headers = rows[0], body = importBody();
         const cols = [['-1', 'Ingen kolumn'], ...headers.map((h, i) => [String(i), h || `Kolumn ${i + 1}`])];
         const mapping = `<details class="import-map"${map.reg < 0 ? ' open' : ''}><summary>Kolumner i filen</summary><p class="why">Appen har gissat vilken kolumn som är vad. Ändra om något blev fel.</p><div class="form-grid">${D.IMPORT_FIELDS.map(([k, label]) => field(label, `<select name="map-${k}" data-map="${k}">${options(cols, String(map[k]))}</select>`)).join('')}</div></details>`;
-        showModal('Importera jobb från Excel', `<p class="small muted" style="margin-bottom:10px">${esc(name)} · ${rows.length - 1} ${rows.length === 2 ? 'rad' : 'rader'}</p><div id="import-preview">${body.html}</div>${mapping}`, () => {
+        showModal('Läs in jobb från Excel', `<p class="small muted" style="margin-bottom:10px">${esc(name)} · ${rows.length - 1} ${rows.length === 2 ? 'rad' : 'rader'}</p><div id="import-preview">${body.html}</div>${mapping}`, () => {
             const plan = D.importPlan(w(), importCtx.rows, importCtx.map);
             D.ensure(plan.add.length, 'Det finns inga jobb att lägga in.');
             formCommit((cw, a) => D.importJobs(cw, a, D.importPlan(cw, importCtx.rows, importCtx.map), importCtx.name), `${plan.add.length === 1 ? 'Ett jobb' : plan.add.length + ' jobb'} inlagda som utkast.`);
@@ -1351,13 +1388,13 @@
         const submit = document.querySelector('#modal button[type=submit]');
         if (submit) submit.textContent = body.n ? `Lägg in ${body.n} jobb` : 'Lägg in';
     }
-    function resetData() { showModal('Återställ arbetsplats', `<p>Vill du återställa <strong>${esc(w().name)}</strong> till demodata? Ändringar i denna arbetsplats försvinner. Andra arbetsplatser påverkas inte.</p>${check('confirm', 'yes', 'Jag har exporterat det jag vill behålla.')}`, fd => { D.ensure(fd.get('confirm') === 'yes', 'Bekräfta återställning.'); formCommit((cw, a, cs) => { D.requireAdmin(cw, a); const original = TarTekSeed().workspaces.find(x => x.id === cw.id); if (original)
+    function resetData() { showModal('Återställ demodata', `<p>Vill du återställa <strong>${esc(w().name)}</strong> till demodata? Dina ändringar i den här arbetsplatsen försvinner. Andra arbetsplatser påverkas inte.</p>${check('confirm', 'yes', 'Jag har exporterat det jag vill behålla.')}`, fd => { D.ensure(fd.get('confirm') === 'yes', 'Bekräfta återställning.'); formCommit((cw, a, cs) => { D.requireAdmin(cw, a); const original = TarTekSeed().workspaces.find(x => x.id === cw.id); if (original)
         cs.workspaces = cs.workspaces.map(x => x.id === cw.id ? original : x);
     else {
         cw.jobs = [];
         cw.reminders = [];
         cw.log = [];
-    } }, 'Arbetsplatsen återställd.'); chat = []; chatSuggestion = null; }, 'Återställ'); }
+    } }, 'Demodata är återställd.'); chat = []; chatSuggestion = null; }, 'Återställ', { danger: true }); }
     /* A next step opens its dialog where Tarek is. From Idag he stays on Idag, so the next car comes up in Börja här once it is saved. Only a step without a dialog opens the job card. */
     function nextAction(id, type, tid) { const j = getJob(id), dialog = ['message', 'answer', 'stopped', 'insurance', 'approval', 'supplement', 'invoice', 'payment', 'price', 'qc', 'deliver', 'draft', 'part'].includes(type) || (type === 'problem' && tid);
     if (!dialog && (view !== 'job' || jobId !== id))
@@ -1702,6 +1739,20 @@
                     planHour = planReturn ? fromHour : null;
                 }
                 setView(extra);
+                return;
+            }
+            if (act === 'setting-open') {
+                if (SETTING_PAGES[extra]) { settingKey = extra; render(); window.scrollTo(0, 0); }
+                return;
+            }
+            if (act === 'setting-back') {
+                const s = history.state;
+                if (s?.sub && s.from?.view === 'settings' && !s.from.sub && !modal.open) history.back();
+                else { settingKey = ''; render(); window.scrollTo(0, 0); }
+                return;
+            }
+            if (act === 'tpl-remove' || act === 'tpl-add') {
+                settingsDialog(act, id, extra);
                 return;
             }
             if (act === 'split') {
@@ -2223,7 +2274,7 @@
             render();
             return;
         case 'module':
-            mutate((cw, a) => D.toggleModule(cw, a, x.dataset.extra, x.checked), 'Verksamhetsområden uppdaterade.');
+            mutate((cw, a) => D.toggleModule(cw, a, x.dataset.extra, x.checked), 'Arbetsområdena är sparade.');
             render();
             return;
     } if (x.closest('#dialog-form') && x.name === 'area') {
@@ -2297,6 +2348,7 @@
         if (s.view === 'job' && s.from?.view && s.from.view !== 'job') jobFrom = s.from.view;
         view = s.view;
         jobId = s.jobId || '';
+        settingKey = s.sub || '';
         if (view === 'job' && !w().jobs.some(j => j.id === jobId)) {
             view = role === 'admin' ? 'jobs' : 'mine';
             jobId = '';
