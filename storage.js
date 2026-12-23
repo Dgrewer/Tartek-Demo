@@ -102,7 +102,7 @@
         need(Object.values(w.templates).every(v => arr(v) && v.every(text)));
         return w;
     }
-    async function importWorkspace(bundle, current) { const w = structuredClone(validate(bundle, current)); delete w.notices; /* Notices are never restored from a backup. */ const photoIds = ids(w);
+    async function importWorkspace(bundle, current) { const w = structuredClone(validate(bundle, current)); delete w.notices; w.customerNotices = true; /* Notices are never restored from a backup. */ const photoIds = ids(w);
     if (!photoIds.length)
         return w;
     const map = new Map(photoIds.map(id => [id, root.TarTekDomain.uid()])); const blobs = await Promise.all([...map].map(async ([old, id]) => { const encoded = bundle.photos[old], head = encoded.slice(5, encoded.indexOf(';')), raw = atob(encoded.slice(encoded.indexOf(',') + 1)), bytes = Uint8Array.from(raw, c => c.charCodeAt(0)); return [id, new Blob([bytes], { type: head })]; })); for (const [id, b] of blobs)

@@ -22,6 +22,11 @@
                     j.share = { ...d.share };
                 changed = true;
             }
+        for (const x of s.workspaces)
+            if (!x.customerNotices) {
+                D.catchUpNotices(x);
+                changed = true;
+            }
         return changed;
     }
     if (addCustomerContact(state))
@@ -267,7 +272,7 @@
     /* Notices: a bell at the top right with a red dot while something is unread. */
     function bell() {
         const n = showComponents ? 0 : D.unread(w(), actor().id);
-        return `<button type="button" class="bell" data-act="notices" aria-label="${n ? `Notiser, ${n} olästa` : 'Notiser'}">${ic('bell')}${n ? '<span class="bell-dot" aria-hidden="true"></span>' : ''}</button>`;
+        return `<button type="button" class="bell" data-act="notices" aria-label="${n ? `Notiser, ${n} ${n === 1 ? 'oläst' : 'olästa'}` : 'Notiser'}">${ic('bell')}${n ? '<span class="bell-dot" aria-hidden="true"></span>' : ''}</button>`;
     }
     const noticeTime = iso => { const d = new Date(iso), ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; return (ds === D.day() ? '' : fmt(ds) + ' ') + d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }); };
     function noticeState(n) {
@@ -275,6 +280,8 @@
             return D.orderOpen(w(), n) ? 'Väntar på ditt OK' : n.answer?.type === 'ok' ? 'Du har bekräftat' : n.answer?.type === 'message' ? 'Du har svarat' : 'Inte längre aktuell';
         if (n.kind === 'reply')
             return D.replyOpen(w(), n) ? 'Väntar på dig' : 'Hanterat';
+        if (['customer', 'decision'].includes(n.kind))
+            return D.customerWaits(w(), n) ? 'Väntar på svar' : n.handled ? 'Hanterat' : '';
         return '';
     }
     function noticesDialog() {
@@ -1730,8 +1737,12 @@
                 else if (role === 'admin' && D.replyOpen(w(), fresh))
                     replyDialog(fresh);
                 else if (fresh.jobId && w().jobs.some(j => j.id === fresh.jobId)) {
+                    const fromCustomer = ['customer', 'decision'].includes(fresh.kind), key = fresh.jobId + ':customer';
+                    if (fromCustomer && !D.customerWaits(w(), fresh)) folds[key] = true;
                     closeModal();
                     openJob(fresh.jobId);
+                    /* Straight to what the customer wrote: the question at the top while it waits, otherwise the conversation. */
+                    if (fromCustomer) requestAnimationFrame(() => (app.querySelector('.cust-ask') || app.querySelector(`[data-fold="${CSS.escape(key)}"]`))?.scrollIntoView({ block: 'center' }));
                 }
                 else
                     noticesDialog();

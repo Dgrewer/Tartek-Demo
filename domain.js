@@ -847,8 +847,9 @@
     function customerWrite(w, token, text) {
         const j = w.jobs.find(j => j.share?.token === token);
         ensure(j && linkOpen(j), 'Länken gäller inte längre.');
-        const m = { id: uid(), from: 'customer', text: cleanMessage(text), at: now() };
+        const m = { id: uid(), from: 'customer', text: cleanMessage(text), at: now() }, waiting = unanswered(j);
         j.messages = [...messages(j), m];
+        customerNotice(w, j, m, waiting);
         return m;
     }
     function workshopWrite(w, a, jid, text) {
@@ -858,6 +859,7 @@
         shareToken(w, a, jid);
         const m = { id: uid(), from: 'workshop', text: cleanMessage(text), at: now(), by: a.id };
         j.messages = [...messages(j), m];
+        settleCustomer(w, j);
         return m;
     }
     /* The lead answered in another way, for example by phone. The question no longer waits. */
@@ -866,6 +868,7 @@
         const j = scopedJob(w, jid), m = messages(j).at(-1);
         ensure(m && m.from === 'customer' && !m.handled, 'Det finns ingen fråga som väntar på svar.');
         m.handled = now();
+        settleCustomer(w, j);
         note(w, j, a, `Kundens fråga besvarad per telefon: ”${preview(m.text, 60)}”`);
     }
     function markNotified(w, a, jid, mid, phone = '') {
@@ -1092,6 +1095,7 @@
         const text = input.decision === 'yes' ? `Jag godkänner: ${list}.${chosen.some(x => x.keys.includes('payment')) && price ? ' Pris: ' + price : ''}\nSignerat: ${who}` : `Nej tack till: ${list}.`;
         const m = { id: uid(), from: 'customer', kind: 'decision', decision: input.decision, text, at, ...(input.decision === 'yes' ? { handled: at } : {}) };
         j.messages = [...messages(j), m];
+        customerNotice(w, j, m, false, chosen.map(x => x.name).join(', '));
         return m;
     }
     /* Notes about a customer or a car. They belong to the workshop, not to one job, so they show up again on the next job for the same customer or car.
@@ -1307,6 +1311,35 @@
     const usesApp = (w, id) => { const m = member(w, id); return !!m && (m.role === 'admin' || !m.noApp); };
     function inbox(w) { if (!Array.isArray(w.notices)) w.notices = []; return w.notices; }
     function notify(w, n) { const x = { id: uid(), at: now(), from: '', jobId: '', taskId: '', lines: [], read: false, answer: null, handled: false, ...n }; inbox(w).unshift(x); return x; }
+    /* What the customer writes or decides on the status page reaches every lead. Several questions in a row are one notice, with the latest text.
+       It counts as read for everyone once the customer has been answered. */
+    function customerNotice(w, j, m, more = false, what = '') {
+        const who = addressee(j.customer), decision = m.kind === 'decision';
+        for (const lead of leads(w)) {
+            const old = more && !decision ? inbox(w).find(n => n.kind === 'customer' && n.to === lead.id && n.jobId === j.id && !n.handled) : null;
+            if (old)
+                w.notices = inbox(w).filter(n => n !== old);
+            const count = (old?.count || 0) + 1;
+            notify(w, { kind: decision ? 'decision' : 'customer', to: lead.id, jobId: j.id, at: m.at, count,
+                title: decision ? `${who} ${m.decision === 'yes' ? 'har godkänt' : 'sa nej'}` : count > 1 ? `${who} har skrivit ${count} meddelanden` : `${who} har skrivit`,
+                lines: [decision ? what : `”${preview(m.text)}”`] });
+        }
+    }
+    function settleCustomer(w, j) { for (const n of inbox(w)) if (n.jobId === j.id && ['customer', 'decision'].includes(n.kind)) n.handled = n.read = true; }
+    /* Whether a notice from the customer still waits for an answer. */
+    function customerWaits(w, n) { const j = w.jobs.find(x => x.id === n.jobId); return ['customer', 'decision'].includes(n.kind) && !n.handled && !!j && unanswered(j); }
+    /* Questions that came before these notices existed get theirs once. */
+    function catchUpNotices(w) {
+        if (w.customerNotices)
+            return w;
+        w.customerNotices = true;
+        for (const j of w.jobs.filter(unanswered)) {
+            const m = messages(j).at(-1);
+            if (m.kind !== 'decision') customerNotice(w, j, m);
+        }
+        inbox(w).sort((a, b) => b.at.localeCompare(a.at));
+        return w;
+    }
     const planOf = (w, t) => `${relDay(t.date)} kl. ${t.time}, ${t.minutes} min${t.resource ? ', ' + (w.resources.find(r => r.id === t.resource)?.name || 'resurs') : ''}`;
     function order(w, a, j, to, taskId, title, line) {
         if (!to || to === a.id || !usesApp(w, to))
@@ -1439,7 +1472,7 @@
         ensure(!used, `Resursen är planerad på ${used === 1 ? 'ett moment' : used + ' moment'}. Flytta dem först.`);
         w.resources = w.resources.filter(r => r.id !== id);
     }
-    const api = { noteHints, answerHint, conflicts, clashText, unsetPaid, partLater, reminderPresets, presetList, savePreset, removePreset, restorePreset, DEFAULT_PRESETS, PRESET_DAYS, PRESET_LABEL_MAX, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_DAYS, PAY_DAYS_MAX, payDays, dueDay, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
+    const api = { catchUpNotices, customerWaits, noteHints, answerHint, conflicts, clashText, unsetPaid, partLater, reminderPresets, presetList, savePreset, removePreset, restorePreset, DEFAULT_PRESETS, PRESET_DAYS, PRESET_LABEL_MAX, stamp, reminderAt, dueAlarms, reminderGroups, saveReminder, moveReminder, setReminderDone, deleteReminder, PAID_HOW, PAY_DAYS, PAY_DAYS_MAX, payDays, dueDay, needsInvoice, unpaid, paidText, payAskDay, setPaid, flowNames, deliversToday, setFullName, fullName, FULL_NAME_MAX, nextStep, deliveryDay, deliveryLate, dayText, IMPORT_MAX, IMPORT_FIELDS, parseCSV, guessColumns, readDay, readColor, importPlan, importJobs, PHOTO_SHOW, showPhoto, customerPhotos, customerWork, customerAsks, customerPrice, customerDecide, NOTE_MAX, regKey, nameKey, notesFor, saveNote, removeNote, earlierVisits, MESSAGE_MAX, messages, unanswered, linkOpen, findShared, shareToken, markShared, phoneIn, customerWrite, workshopWrite, answeredElsewhere, markNotified, customerStatus, localDay, preview, leads, isOwner, requireOwner, saveMember, saveResource, removeResource, resourceUse, usesApp, inbox, answerOrder, handleReply, replyOpen, orderOpen, noticesFor, unread, pendingOrders, pendingReplies, readNotice, readAll, noticeActions, jobChanged, planOf, MODULES, planDay, plannedDates, DISPLAY_STATUS, workerList, workerReason, FLOW, concerns, waitInfo, jobSummary, flowStep, jobHinder, applyAnswer, answerOutcome, relDay, todayList, BUCKETS, workshopNow, deliveriesToday, addressee, LABEL, CAR_COLORS, carColor, uid, day, now, closed, finished, admin, owner, requireAdmin, scopedJob, scopedTask, member, ensure, note, necessary, approved, approval, readiness, displayStatus, transition, makeTask, addTask, recordDecision, revise, clearProblem, report, convertSupplement, assign, priceRisk, canDeliver, setStage, next, jobActions, actions, metrics, toggleModule, createWorkspace, createJob, conflicts };
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
     else

@@ -145,7 +145,7 @@
             j.delivered = D.day(-1);
             j.qc = true;
         } j.tasks.push(t); });
-        return { version: 1, active: w.id, workspaces: [w, d] };
+        return { version: 1, active: w.id, workspaces: [w, d].map(D.catchUpNotices) };
     }
     if (typeof module !== 'undefined' && module.exports)
         module.exports = seed;
