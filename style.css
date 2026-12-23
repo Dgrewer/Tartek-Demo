@@ -1087,3 +1087,17 @@ h1[tabindex="-1"]:focus { outline: none; }
 /* What the focus lands on is not hidden behind the bars at the top and bottom. */
 @media (max-width: 820px) { html { scroll-padding: 84px 0 100px; } .plan-block { scroll-margin-top: 220px; } }
 .day-chip { position: relative; }
+/* Final polish */
+.nowrap { white-space: nowrap; }
+.page-head { align-items: flex-start; }
+.flow li { grid-template-columns: minmax(0, 1fr); }
+.job-bar .more-menu summary { margin-top: 0; }
+.hint-actions { margin-top: 6px; }
+.chat-chips { padding-top: 13px; }
+.setting-page > :first-child, .setting-page > .setting-row:first-child { margin-top: 0; padding-top: 0; }
+.setting-page > .setting-row:last-child { padding-bottom: 0; }
+.setting-page > .btn:first-child { padding-top: 10px; }
+@media (max-width: 820px) { .page-head > .btn { margin-top: 4px; } }
+/* One row at normal size; with enlarged text the button may still wrap instead of widening the page. */
+@media (max-width: 400px) { .view-plan .mobile-actions .btn { gap: 6px; } }
+@media (max-width: 380px) { .view-plan .mobile-actions .btn .icon { display: none; } }

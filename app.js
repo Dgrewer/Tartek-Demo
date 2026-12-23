@@ -554,7 +554,7 @@
         }).join('');
     }
     function detailList(rows) { return `<dl class="detail-list">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl>`; }
-    function infoRow(key, title, summary, body, openByDefault = false) { return `<details class="info-row" data-fold="${attr(key)}" ${(folds[key] ?? openByDefault) ? 'open' : ''}><summary><span class="fold-text"><strong class="info-title">${esc(title)}</strong><span class="why">${esc(summary)}</span></span>${ic('chev', 'fold-icon')}</summary><div class="info-body">${body}</div></details>`; }
+    function infoRow(key, title, summary, body, openByDefault = false) { return `<details class="info-row" data-fold="${attr(key)}" ${(folds[key] ?? openByDefault) ? 'open' : ''}><summary><span class="fold-text"><strong class="info-title">${esc(title)}</strong><span class="why">${esc(summary).replace(/(\d) kr\b/g, '$1\u00a0kr')}</span></span>${ic('chev', 'fold-icon')}</summary><div class="info-body">${body}</div></details>`; }
     const rowActions = (...list) => `<div class="btn-row">${list.filter(Boolean).join('')}</div>`;
     const amount = x => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 }).format(Number(x) || 0);
     const PRICE_FORM = { approx: 'Ungefärligt pris', fixed: 'Fast pris', ceiling: 'Pristak', running: 'Löpande pris' };
@@ -592,7 +592,7 @@
         const open = !D.closed(j), done = j.tasks.filter(t => t.status === 'done').length, tasks = isAdmin ? j.tasks : j.tasks.filter(t => t.assignee === employee);
         const jobActs = (isAdmin && open ? [menuItem('Påminn mig', 'remind-job', { id: j.id, icon: 'bell' }), menuItem('Redigera', 'edit-job', { id: j.id, icon: 'edit' }), menuItem('Lägg till moment', 'add-task', { id: j.id, icon: 'plus' }), menuItem('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }), menuItem(j.share?.sent ? 'Skicka statuslänken igen' : 'Skicka statuslänk', 'cust-link', { id: j.id, icon: 'chat' }), menuItem('Avsluta utan reparation', 'close-job', { id: j.id, icon: 'stop' })] : isAdmin ? [menuItem('Påminn mig', 'remind-job', { id: j.id, icon: 'bell' }), j.paid ? menuItem('Ångra betalning', 'unpaid', { id: j.id, icon: 'refresh' }) : ''] : []).filter(Boolean), jobMenu = menu('Fler val för jobbet', jobActs);
         const bar = `<div class="job-bar"><div class="job-bar-start"><span class="job-brand">${brand(true)}</span><button type="button" class="back" data-act="back" data-extra="${jobOrigin()}">${ic('back')} ${ORIGIN[jobOrigin()]}</button>${smallScreen() ? '' : vehicle(j, 'heading')}</div><div class="job-bar-end"><span class="job-bell">${bell()}</span>${jobMenu}</div></div>`;
-        const head = `<header class="job-hero">${smallScreen() ? vehicle(j, 'heading') : ''}<p class="job-due">${esc(dueLine(j))}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
+        const head = `<header class="job-hero">${smallScreen() ? vehicle(j, 'heading') : ''}<p class="job-due">${esc(dueLine(j)).replace(/\S+ \d+ \p{L}{3}\.?(?=\.|$)/u, '<span class="nowrap">$&</span>')}</p>${j.stage === 'closed' ? '' : flowBar(j)}</header>`;
         const work = `<section class="job-work" aria-labelledby="work-title"><h2 id="work-title">Arbete <span class="count">${done} av ${j.tasks.length} klara</span></h2>${tasks.length ? `<div class="panel moments">${momentCards(j, tasks, isAdmin)}</div>` : `<div class="panel empty">Inga moment än.</div>`}</section>`;
         /* F27: the same choices as "…" at the top, last on the page and within reach of the thumb. */
         const moreRow = jobActs.length && smallScreen() ? `<div class="info-rows job-more">${infoRow(j.id + ':more', 'Fler val', open ? 'Påminnelse, ändringar och avsluta' : 'Påminnelse', `<div class="job-more-list">${jobActs.join('')}</div>`)}</div>` : '';
@@ -698,7 +698,10 @@
             const target = strip.querySelector(`[data-week="${planWeekShown || mondayOf(planDate)}"]`) || strip.querySelector(`[data-week="${mondayOf(planDate)}"]`);
             if (target) strip.scrollTo({ left: target.offsetLeft, behavior: 'instant' });
             markWeeks(strip);
-            strip.addEventListener('scroll', () => { const i = Math.round(strip.scrollLeft / strip.clientWidth); planWeekShown = strip.children[i]?.dataset.week || planWeekShown; markWeeks(strip); }, { passive: true });
+            let wide = strip.clientWidth;
+            strip.addEventListener('scroll', () => { if (strip.clientWidth !== wide) return; const i = Math.round(strip.scrollLeft / strip.clientWidth); planWeekShown = strip.children[i]?.dataset.week || planWeekShown; markWeeks(strip); }, { passive: true });
+            /* When the phone is turned or the window changes size, the same week stays in view. */
+            new ResizeObserver(() => { if (strip.clientWidth === wide || !strip.clientWidth) return; wide = strip.clientWidth; const week = strip.querySelector(`[data-week="${planWeekShown || mondayOf(planDate)}"]`); if (week) strip.scrollTo({ left: week.offsetLeft, behavior: 'instant' }); markWeeks(strip); }).observe(strip);
         }
         planStickyTop();
         narrowBlocks();
@@ -714,7 +717,10 @@
                 if (late) late.hidden = board.scrollLeft / hour() + 9 >= Number(late.dataset.extra) - .05;
                 if (early) early.hidden = board.scrollLeft / hour() <= Number(early.dataset.extra) + .05;
             };
-            board.addEventListener('scroll', () => { if (!board.isConnected) return; if (planLead !== 'axis') follow(board, axisBox); planHour = board.scrollLeft / hour(); mark(); }, { passive: true });
+            let boardWide = board.clientWidth;
+            /* The same hour stays at the left edge too. */
+            new ResizeObserver(() => { if (board.clientWidth === boardWide || !board.clientWidth) return; boardWide = board.clientWidth; board.scrollTo({ left: (planHour ?? 7) * hour(), behavior: 'instant' }); follow(board, axisBox); mark(); }).observe(board);
+            board.addEventListener('scroll', () => { if (!board.isConnected || board.clientWidth !== boardWide) return; if (planLead !== 'axis') follow(board, axisBox); planHour = board.scrollLeft / hour(); mark(); }, { passive: true });
             mark();
             if (planReturn) {
                 planReturn = false;
@@ -774,7 +780,7 @@
     function settingsView() { const cw = w(); if (SETTING_PAGES[settingKey]) return settingPage(cw, settingKey);
         const active = cw.modules.filter(x => x !== 'insurance').map(areaName), ins = cw.modules.includes('insurance'), shown = cw.resources.filter(r => cw.modules.includes(r.area) || r.area === 'core');
         const rows = [
-            ['company', 'house', [cw.name, D.fullName(D.owner(cw))].filter(Boolean).join(' · ')],
+            ['company', 'house', [cw.name, D.fullName(D.owner(cw))].filter(Boolean).join(', ')],
             ['areas', 'tool', [active.join(', ') || areaName('core'), ins ? 'försäkringar' : ''].filter(Boolean).join(' och ')],
             ['people', 'users', cw.members.length === 1 ? '1 person' : cw.members.length + ' personer'],
             ['templates', 'note', 'Färdiga namn på moment för varje arbetsområde.'],
