@@ -69,8 +69,10 @@
         const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-undo'; b.dataset.undo = ''; b.textContent = 'Ångra'; el.append(' ', b);
     } if (error) { /* F30: a problem stays until it is closed or replaced, so nobody misses it. */
         const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-close'; b.dataset.toastClose = ''; b.setAttribute('aria-label', 'Stäng meddelandet'); b.innerHTML = ic('close'); el.append(b);
-    } el.className = 'show' + (error ? ' error' : '') + (undo ? ' has-undo' : '') + (undo && role === 'employee' ? ' big-undo' : ''); el.setAttribute('role', error ? 'alert' : 'status'); clearTimeout(toastTimer); if (!error)
-        toastTimer = setTimeout(() => { el.className = ''; if (undo && lastChange?.after === state) lastChange = null; }, undo ? 10000 : 4800); }
+    } el.className = 'show' + (error ? ' error' : '') + (undo ? ' has-undo' : '') + (undo && role === 'employee' ? ' big-undo' : ''); el.setAttribute('role', error ? 'alert' : 'status'); clearTimeout(toastTimer); if (!error) {
+        /* The message waits while it is pointed at or holds the focus, so there is time to reach Ångra. */
+        const hide = () => { if (el.matches(':hover') || el.contains(document.activeElement)) { toastTimer = setTimeout(hide, 2000); return; } el.className = ''; if (undo && lastChange?.after === state) lastChange = null; };
+        toastTimer = setTimeout(hide, undo ? 10000 : 4800); } }
     function commit(fn) { const before = state, clone = structuredClone(state), cw = clone.workspaces.find(x => x.id === clone.active); const result = fn(cw, actor(), clone); S.save(clone); state = clone; lastChange = { before, after: clone }; return result; }
     function savedToast(msg) { const undo = !!lastChange && lastChange.after === state && !NO_UNDO.test(msg); if (!undo) lastChange = null; else lastChange.msg = msg; toast(msg, false, undo); }
     function undoLast() {
@@ -192,7 +194,7 @@
     /* compact: the mark alone, for the job view's top bar on a phone. */
     const brand = (compact = false) => { const mark = `<span class="brand-mark">${ic('logo')}</span>`, label = compact ? '' : '<span class="brand-name">tartek.</span>'; if (role !== 'admin' || showComponents)
         return `${mark}${label}`; const t = performance.now() - spinAt, spinning = t < SPIN_MS;
-        return `<button type="button" class="brand-btn${compact ? ' brand-compact' : ''}" data-act="assistant-open" aria-label="Din assistent. Håll in för att prata." title="Tryck för assistenten, håll in för att prata"><span class="brand-ring${spinning ? ' spin' : ''}"${spinning ? ` style="--spin-delay:-${Math.round(t)}ms"` : ''}>${mark}</span>${label}</button>`; };
+        return `<button type="button" class="brand-btn${compact ? ' brand-compact' : ''}" data-act="assistant-open" aria-label="${compact ? '' : 'tartek. '}Din assistent. Håll in för att prata." title="Tryck för assistenten, håll in för att prata"><span class="brand-ring${spinning ? ' spin' : ''}"${spinning ? ` style="--spin-delay:-${Math.round(t)}ms"` : ''}>${mark}</span>${label}</button>`; };
     /* "Something new" is a new item on the assistant's list or a new unread notice, for the lead who is looking. */
     const seenNews = new Map();
     function checkNews() { if (role !== 'admin' || showComponents) return; const me = actor().id, cw = w();
@@ -202,7 +204,39 @@
         if (!before) sweepOnStart();
         seenNews.set(me, now); }
     let renderedView = '', moreSweepAt = -1e9;
+    /* Keyboard and screen reader: the page is redrawn after each choice, so the focus is put back on the same control.
+       On a new page it goes to the heading, which a screen reader then reads. Nothing happens on the first page, or behind an open window. */
+    let focusPage = null, modalOpener = null;
+    const pageKey = () => [onCustomerPage() ? 'kund' : view, jobId, settingKey, role, employee].join('|');
+    const FOCUS_KEYS = ['act', 'change', 'id', 'tid', 'extra', 'fold'];
+    function focusMark(e = document.activeElement) {
+        if (!e || e === document.body) return null;
+        const own = app.contains(e), at = e.matches('summary') ? e.parentElement : e, data = FOCUS_KEYS.map(k => at.dataset?.[k]);
+        const same = x => x.tagName === e.tagName && FOCUS_KEYS.every((k, i) => (x.matches('summary') ? x.parentElement : x).dataset?.[k] === data[i]) && x.id === e.id && x.name === e.name;
+        const named = data.some(Boolean) || !!e.id || !!e.name;
+        const list = own && named ? [...app.querySelectorAll(e.tagName)].filter(same) : [];
+        return { same, nth: list.indexOf(e), tag: e.tagName, typing: e.matches('textarea, input:not([type=checkbox], [type=radio])'), found: list.length > 0 };
+    }
+    function focusBack(mark) {
+        const list = mark?.found ? [...app.querySelectorAll(mark.tag)].filter(mark.same) : [], el = list[mark?.nth] || list[0];
+        /* On a phone a text field would bring the keyboard up again. */
+        if (el && el.checkVisibility?.() !== false && !(mark.typing && matchMedia('(pointer: coarse)').matches)) el.focus({ preventScroll: true });
+        else if (!mark?.typing) focusHeading();
+    }
+    function focusHeading() { const h = app.querySelector('main h1, h1'); if (!h) return; h.tabIndex = -1; h.focus({ preventScroll: true }); }
     function render() {
+        const key = pageKey(), turned = focusPage !== null && focusPage !== key, mark = focusMark();
+        draw();
+        if (!modal.open) {
+            if (turned) focusHeading();
+            else if (focusPage !== null && mark) focusBack(mark);
+            focusPage = pageKey();
+        }
+        else if (focusPage === null) focusPage = key;
+        const h = app.querySelector('main h1, h1');
+        if (h && !onCustomerPage()) document.title = `${(view === 'overview' ? 'Idag' : view === 'job' ? h.closest('.vehicle, .vehicle-large')?.innerText || h.innerText : h.innerText).replace(/\s+/g, ' ').trim()} – TarTek`;
+    }
+    function draw() {
         /* Mer → Assistent gets the rainbow line each time Mer is opened, until a hold has opened the assistant. */
         if (view === 'more' && renderedView !== 'more' && !holdHint.done && !matchMedia('(prefers-reduced-motion: reduce)').matches) moreSweepAt = performance.now();
         renderedView = view;
@@ -334,7 +368,7 @@
             return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span></div><h2 id="start-title">Inget väntar på dig just nu</h2><p class="why">Verkstaden har det den behöver.</p></section>`;
         const j = row.jobId && getJob(row.jobId), x = j ? D.nextStep(w(), j) : row.main;
         const second = j ? row.bucket === 1 ? btn('Ändra utlämningsdag', 'move-due', { id: j.id, icon: 'calendar' }) : btn('Öppna jobbet', 'open-job', { id: j.id }) : '';
-        return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span>${j ? dueChip(j, true) : `<span class="start-when">${esc(startWhen(row))}</span>`}</div>${j ? `<button type="button" class="start-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'hero')}</button>` : ''}${j && x.type === 'stopped' ? `<span class="start-flag">${stopFlag(x)}</span>` : ''}<h2 id="start-title">${esc(x.text)}</h2><p class="why">${esc(x.detail)}</p><div class="btn-row">${doButton(x, 'accent')}${second}</div></section>`;
+        return `<section class="start-here" aria-labelledby="start-title"><div class="start-top"><span class="eyebrow">Börja här</span>${j ? dueChip(j, true) : `<span class="start-when">${esc(startWhen(row))}</span>`}</div>${j ? `<button type="button" class="start-car" data-act="open-job" data-id="${attr(j.id)}"><span class="sr-only">Öppna </span>${vehicle(j, 'hero')}</button>` : ''}${j && x.type === 'stopped' ? `<span class="start-flag">${stopFlag(x)}</span>` : ''}<h2 id="start-title">${esc(x.text)}</h2><p class="why">${esc(x.detail)}</p><div class="btn-row">${doButton(x, 'accent')}${second}</div></section>`;
     }
     /* A stopped car carries its status in icon and word, so the most serious state is never the quietest row. */
     const stopFlag = x => x.type === 'stopped' ? `<span class="status-pill status-stopped row-flag" data-status="stopped">${ic('stop', 'sm')} Stoppad</span>` : '';
@@ -582,7 +616,7 @@
         /* K31: a running job past its end time says so, quietly. */
         const lateNote = x => { if (x.task.status !== 'running' || x.task.date !== D.day()) return ''; const [h, m] = (x.task.time || '08:00').split(':').map(Number), end = h * 60 + m + (Number(x.task.minutes) || 0), d = new Date(), nowMin = d.getHours() * 60 + d.getMinutes(); return nowMin > end ? `<p class="worker-late">Skulle vara klart ${clock(end % 1440)}.</p>` : ''; };
         const clashNote = x => { const c = clashOf(x); return c ? `<p class="worker-clash">${ic('warning', 'sm')}<span>${esc(c)}</span></p>` : ''; };
-        const car = j => preview ? vehicle(j, 'card') : `<button type="button" class="worker-car" data-act="open-job" data-id="${attr(j.id)}" aria-label="Öppna ${attr(j.car + ' ' + j.reg)}">${vehicle(j, 'card')}</button>`;
+        const car = j => preview ? vehicle(j, 'card') : `<button type="button" class="worker-car" data-act="open-job" data-id="${attr(j.id)}"><span class="sr-only">Öppna </span>${vehicle(j, 'card')}</button>`;
         const top = now ? `<section class="worker-now" aria-labelledby="worker-task-${attr(now.task.id)}">${now.task.status === 'running' ? '' : '<span class="worker-label">Nästa</span>'}${statusBadge(now.status)}${car(now.job)}<h2 class="worker-task" id="worker-task-${attr(now.task.id)}">${esc(now.task.name)}</h2><p class="worker-when">${esc(workWindow(now.task))}</p>${lateNote(now)}${clashNote(now)}${now.task.status === 'running' ? btn('Klar', 'task-done', { id: now.job.id, tid: now.task.id, extra: e, class: 'primary worker-main', icon: 'check' }) : btn(now.task.status === 'paused' ? 'Fortsätt jobbet' : 'Starta jobbet', 'task-start', { id: now.job.id, tid: now.task.id, extra: e, class: 'accent worker-main', icon: 'play' })}</section><div class="worker-actions">${btn('Ny skada? Stoppa och fota', 'report', { id: now.job.id, tid: now.task.id, extra: e, icon: 'photo' })}${btn('Anmäl ett problem', 'task-problem', { id: now.job.id, tid: now.task.id, extra: e, icon: 'flag' })}</div>` : `<section class="worker-now worker-empty"><h2 class="worker-task">Inget kan startas just nu</h2><p class="worker-when">${list.blocked.length ? 'Det du har väntar på något. Se nedan.' : 'Du har inga öppna moment.'}</p></section>`;
         /* K30: in Inte redo än the reason says why; only a stop keeps its badge. */
         const row = (x, reason, badge = true) => { const tag = preview ? 'div' : 'button', act = preview ? '' : ` type="button" data-act="open-job" data-id="${attr(x.job.id)}"`; return `<${tag} class="worker-row"${act}><span class="worker-row-top">${vehicle(x.job)}${badge ? statusBadge(x.status) : ''}</span><span class="worker-row-task">${esc(x.task.name)}</span><span class="worker-reason">${esc(reason)}</span></${tag}>`; };
@@ -616,7 +650,7 @@
         const lo = [here, now, planWeekShown || here].sort()[0], hi = [here, now, planWeekShown || here].sort()[2];
         const first = addDays(lo, -8 * 7), last = addDays(hi, 16 * 7), weeks = [];
         for (let m = first; m <= last; m = addDays(m, 7)) weeks.push(m);
-        const chip = iso => { const x = new Date(iso + 'T12:00:00'), red = holiday(iso); return `<button type="button" class="day-chip${iso === planDate ? ' on' : ''}${red ? ' red-day' : ''}" data-act="plan-date" data-extra="${iso}" aria-pressed="${iso === planDate}"${iso === D.day() ? ' aria-current="date"' : ''} aria-label="${attr(longDate(iso) + (red ? ', ' + red : ''))}"${red ? ` title="${attr(red)}"` : ''}><span>${WEEKDAYS[x.getDay()]}</span><strong>${x.getDate()}</strong></button>`; };
+        const chip = iso => { const x = new Date(iso + 'T12:00:00'), red = holiday(iso); return `<button type="button" class="day-chip${iso === planDate ? ' on' : ''}${red ? ' red-day' : ''}" data-act="plan-date" data-extra="${iso}" aria-pressed="${iso === planDate}"${iso === D.day() ? ' aria-current="date"' : ''}${red ? ` title="${attr(red)}"` : ''}><span>${WEEKDAYS[x.getDay()]}</span> <strong>${x.getDate()}</strong><span class="sr-only"> ${esc(dayMonth(iso).replace(/^\d+\s*/, '') + (red ? ', ' + red : ''))}</span></button>`; };
         const week = m => {
             const days = Array.from({ length: 7 }, (_, i) => addDays(m, i)), weekend = days.slice(5), open = weekend.includes(planDate), busy = weekend.find(d => used.has(d));
             const shown = open ? days : days.slice(0, 5);
@@ -707,10 +741,10 @@
         const legend = where => `<ul class="plan-legend legend-${where}" aria-label="Färgerna betyder">${PLAN_LEGEND.map(code => `<li>${statusBadge({ code, ...D.DISPLAY_STATUS[code] })}</li>`).join('')}</ul>`;
         const late = (plan.late ? arrow('plan-late', Math.ceil(plan.lastEnd / 60), 'Det finns planerat arbete efter kl. 16. Visa senare tider', 'plan-late') : '')
             + (plan.early ? arrow('plan-early', Math.floor(plan.firstStart / 60), 'Det finns planerat arbete före kl. 07. Visa tidigare tider', 'plan-early') : '');
-        const axis = `<div class="plan-axis"><span class="sr-only">Tidslinje från 00 till 24. Svep i sidled för fler tider.</span>${hours.map((h, i) => `<span aria-hidden="true" style="--at:${(i / (hours.length - 1) * 100).toFixed(3)}%"${h % 2 ? ' class="odd"' : ''}>${String(h).padStart(2, '0')}</span>`).join('')}</div>`;
+        const axis = `<div class="plan-axis">${hours.map((h, i) => `<span aria-hidden="true" style="--at:${(i / (hours.length - 1) * 100).toFixed(3)}%"${h % 2 ? ' class="odd"' : ''}>${String(h).padStart(2, '0')}</span>`).join('')}</div>`;
         const rows = plan.rows.map(r => `<section class="plan-row" aria-label="${attr(r.member.name)}"><div class="plan-who"><h2>${esc(r.member.name)}</h2><p class="plan-line tone-${r.line.tone}">${r.line.tone === 'clash' ? `<span class="plan-line-icon clash">${ic('warning', 'sm')}</span>` : ['stopped', 'waiting', 'draft'].includes(r.line.tone) ? `<span class="plan-line-icon status-${r.line.tone}">${ic(D.DISPLAY_STATUS[r.line.tone].icon, 'sm')}</span>` : ''}<span>${esc(r.line.text)}</span></p></div><div class="plan-track" data-member="${attr(r.member.id)}" style="--lanes:${r.lanes};--hours:${plan.to - plan.from}" title="Tryck på en tom plats för att planera ett moment där">${r.blocks.map(b => planBlock(b, plan)).join('')}</div></section>`).join('');
         /* Dates and hours stay at the top while the people scroll past underneath. */
-        const top = `<div class="plan-wrap"><div class="panel plan-board plan-top"><div class="plan-axis-scroll"><div class="plan-inner"><div class="plan-axis-row"><span class="plan-axis-gap"></span>${axis}</div></div></div></div>${late}</div>`;
+        const top = `<div class="plan-wrap"><div class="panel plan-board plan-top"><div class="plan-axis-scroll" tabindex="0" role="group" aria-label="Tidslinje från 00 till 24. Svep eller använd piltangenterna för fler tider."><div class="plan-inner"><div class="plan-axis-row"><span class="plan-axis-gap"></span>${axis}</div></div></div></div>${late}</div>`;
         /* K22: on a phone the colours are explained in a fold just under the heading, not at the bottom. */
         const fold = `<details class="legend-fold" data-fold="plan-legend" ${foldOpen('plan-legend') ? 'open' : ''}><summary>Vad betyder färgerna?${ic('chev', 'fold-icon')}</summary>${legend('fold')}</details>`;
         return `${head}${fold}<div class="plan-sticky"><div class="plan-tools">${planWeek()}${legend('top')}</div>${top}</div><div class="plan-wrap"><div class="panel plan-board plan-body"><div class="plan-scroll"><div class="plan-inner">${rows}</div></div></div></div>`;
@@ -978,6 +1012,7 @@
             answerContext = null;
         document.querySelector('#modal-content').innerHTML = `<div class="dialog-head"><h2 id="modal-title">${opts.head || esc(title)}</h2>${opts.locked ? '' : `<button type="button" class="iconbtn" data-act="close-modal" aria-label="Stäng">${ic('close')}</button>`}</div><form id="dialog-form" class="dialog-body ${opts.cls || ''}">${body}<div class="form-error" role="alert"></div>${opts.foot || `<div class="dialog-foot">${btn('Avbryt', 'close-modal', { class: 'ghost' })}${handler ? `<button type="submit" class="btn ${opts.danger ? 'danger-solid' : 'primary'}">${esc(submit)}</button>` : ''}</div>`}</form>`;
         if (!modal.open) {
+            modalOpener = focusMark();
             modal.showModal();
             pushModalEntry();
         }
@@ -2326,7 +2361,10 @@
         submit.disabled = false;
     } });
     modal.addEventListener('close', () => { /* The close signal can arrive after the next window has already opened; that window keeps its Spara. */
-        if (!modal.open) { micStop(); modalHandler = null; modalLocked = false; }
+        if (!modal.open) { micStop(); modalHandler = null; modalLocked = false;
+            /* The button that opened the window may have been redrawn, or the page turned, while it was open. */
+            const page = pageKey();
+            setTimeout(() => { if (modal.open || (document.activeElement !== document.body && document.activeElement?.checkVisibility?.())) return; if (focusPage !== null && focusPage !== page) focusHeading(); else focusBack(modalOpener); focusPage = pageKey(); }); }
         /* Closed with a button or Esc: take the window's place in the history away too. */
         if (closeFromPop)
             closeFromPop = false;
